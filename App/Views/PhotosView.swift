@@ -415,25 +415,46 @@ struct TagPanel<MenuItems: View>: View {
     @State private var people: Set<String> = []
     @State private var addingShooter = false
     @State private var addingPerson = false
+    /// 줄마다 검색어. nil 이면 검색칸이 닫혀 있다.
+    /// 행사·사진사가 많아지면 가로로 끝까지 밀어 찾기가 버거워서 넣었다.
+    @State private var eventQ: String?
+    @State private var shooterQ: String?
+    @State private var personQ: String?
+    @FocusState private var focused: String?
 
     var body: some View {
+        // 고른 것은 검색어와 상관없이 늘 보인다 — 무엇을 골랐는지 놓치지 않게
+        let events = store.catalog.events.sorted { ($0.date ?? "") > ($1.date ?? "") }
+            .filter { event == $0.id || matches(eventQ, $0.name, nil) }
+        let shooters = store.catalog.shooters.filter { !$0.unknown }
+            .filter { shooter == $0.id || matches(shooterQ, $0.name, $0.x) }
+        let persons = store.catalog.people
+            .filter { people.contains($0.id) || matches(personQ, $0.name, $0.x) }
+
         VStack(alignment: .leading, spacing: 14) {
-            row("행사") {
+            row("행사", query: $eventQ, empty: events.isEmpty) {
                 // 최근 행사가 앞에 온다
-                ForEach(store.catalog.events.sorted { ($0.date ?? "") > ($1.date ?? "") }) { e in
-                    Chip(title: e.name, on: event == e.id) { event = event == e.id ? nil : e.id }
+                ForEach(events) { e in
+                    Chip(title: e.name, on: event == e.id) {
+                        event = event == e.id ? nil : e.id
+                        if event != nil { eventQ = nil }
+                    }
                 }
                 AddChip(label: "행사 추가") { addingEvent = true }
             }
-            row("사진사") {
+            row("사진사", query: $shooterQ, empty: shooters.isEmpty) {
                 // 추가 칩을 맨 앞에 — 사진사가 많아지면 끝까지 밀어야 보였다
                 AddChip(label: "사진사 추가") { addingShooter = true }
-                ForEach(store.catalog.shooters.filter { !$0.unknown }) { s in
-                    Chip(title: s.name, on: shooter == s.id) { shooter = shooter == s.id ? nil : s.id }
+                ForEach(shooters) { s in
+                    Chip(title: s.name, on: shooter == s.id) {
+                        shooter = shooter == s.id ? nil : s.id
+                        if shooter != nil { shooterQ = nil }
+                    }
                 }
             }
-            row("퍼슈트") {
-                ForEach(store.catalog.people) { p in
+            row("퍼슈트", query: $personQ, empty: persons.isEmpty) {
+                // 여럿 고르는 줄이라 골라도 검색칸을 닫지 않는다
+                ForEach(persons) { p in
                     Chip(title: p.name, on: people.contains(p.id)) {
                         if people.contains(p.id) { people.remove(p.id) } else { people.insert(p.id) }
                     }
@@ -482,15 +503,68 @@ struct TagPanel<MenuItems: View>: View {
         }
     }
 
-    private func row<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+    /// 검색어가 이름이나 X 아이디에 들어 있는지. 대소문자·앞의 @ 는 가리지 않는다.
+    private func matches(_ q: String?, _ name: String, _ x: String?) -> Bool {
+        var q = (q ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        if q.hasPrefix("@") { q.removeFirst() }
+        if q.isEmpty { return true }
+        return name.lowercased().contains(q) || (x?.lowercased().contains(q) ?? false)
+    }
+
+    private func row<C: View>(_ title: String, query: Binding<String?>, empty: Bool, @ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Tone.g700)
-                .padding(.horizontal, 20)
+            HStack(spacing: 8) {
+                if let q = query.wrappedValue {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Tone.g600)
+                    TextField("\(title) 이름 또는 @아이디", text: Binding(get: { q }, set: { query.wrappedValue = $0 }))
+                        .font(.system(size: 15))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.done)
+                        .focused($focused, equals: title)
+                        .onAppear { focused = title }
+                    Button {
+                        query.wrappedValue = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 17))
+                            .foregroundStyle(Tone.g600)
+                            .frame(width: 32, height: 32)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(title) 검색 닫기")
+                } else {
+                    Text(title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Tone.g700)
+                    Spacer(minLength: 0)
+                    Button {
+                        query.wrappedValue = ""
+                    } label: {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Tone.g700)
+                            .frame(width: 32, height: 32)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(title) 검색")
+                }
+            }
+            .frame(height: 32)
+            .padding(.horizontal, 20)
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) { content() }
-                    .padding(.horizontal, 20)
+                HStack(spacing: 8) {
+                    content()
+                    if empty, let q = query.wrappedValue, !q.isEmpty {
+                        Text("'\(q)' 없음 — + 로 새로 만들 수 있어요")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Tone.g600)
+                            .frame(height: 44)
+                    }
+                }
+                .padding(.horizontal, 20)
             }
         }
     }
