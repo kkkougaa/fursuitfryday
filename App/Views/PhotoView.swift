@@ -209,6 +209,8 @@ struct PhotoView: View {
 
     private func shooterMenu(_ key: String, _ r: PhotoRecord, _ shooter: Shooter?) -> some View {
         Menu {
+            Button("새 사진사 만들기", systemImage: "plus") { addingShooter = true }
+            Divider()
             ForEach(store.catalog.shooters.filter { !$0.unknown }) { s in
                 Button {
                     store.update([key]) { $0.shooter = s.id }
@@ -217,7 +219,6 @@ struct PhotoView: View {
                 }
             }
             Divider()
-            Button("새 사진사 만들기", systemImage: "plus") { addingShooter = true }
             Button("사진사 미상으로 표시", systemImage: "questionmark.circle") {
                 let id = store.unknownShooter()
                 store.update([key]) { $0.shooter = id }

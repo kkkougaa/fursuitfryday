@@ -517,11 +517,12 @@ struct EventDetailView: View {
         ForEach(cameras.keys.sorted { (cameras[$0]?.count ?? 0) > (cameras[$1]?.count ?? 0) }, id: \.self) { cam in
             let group = cameras[cam] ?? []
             Menu {
+                Button("새 사진사 만들기", systemImage: "plus") { addingShooter = group }
+                Divider()
                 ForEach(store.catalog.shooters.filter { !$0.unknown }) { s in
                     Button(s.name) { review = Review(title: s.name, assets: group, shooterId: s.id, personId: nil) }
                 }
                 Divider()
-                Button("새 사진사 만들기", systemImage: "plus") { addingShooter = group }
                 Button("사진사 미상으로 표시", systemImage: "questionmark.circle") {
                     review = Review(title: "사진사 미상", assets: group, shooterId: store.unknownShooter(), personId: nil)
                 }

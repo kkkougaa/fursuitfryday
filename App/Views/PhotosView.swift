@@ -426,10 +426,11 @@ struct TagPanel<MenuItems: View>: View {
                 AddChip(label: "행사 추가") { addingEvent = true }
             }
             row("사진사") {
+                // 추가 칩을 맨 앞에 — 사진사가 많아지면 끝까지 밀어야 보였다
+                AddChip(label: "사진사 추가") { addingShooter = true }
                 ForEach(store.catalog.shooters.filter { !$0.unknown }) { s in
                     Chip(title: s.name, on: shooter == s.id) { shooter = shooter == s.id ? nil : s.id }
                 }
-                AddChip(label: "사진사 추가") { addingShooter = true }
             }
             row("퍼슈트") {
                 ForEach(store.catalog.people) { p in
