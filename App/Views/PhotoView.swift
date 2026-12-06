@@ -1,6 +1,8 @@
+import AVKit
 import Photos
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// 사진 한 장 — 상태, 분류, 사용 이력, 크레딧, 퍼슈트, 태그, 촬영 정보. 아래에 후보 담기와 사용하기.
 struct PhotoView: View {
@@ -37,10 +39,16 @@ struct PhotoView: View {
 
         return ScrollView {
             VStack(spacing: 0) {
-                Thumb(asset: asset, side: 430, fit: true)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 400)
-                    .clipped()
+                Group {
+                    if asset.mediaType == .video {
+                        VideoBox(asset: asset)
+                    } else {
+                        Thumb(asset: asset, side: 430, fit: true)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 400)
+                .clipped()
 
                 VStack(alignment: .leading, spacing: 4) {
                     statePill(r).padding(.top, 14)
@@ -415,7 +423,7 @@ struct UseSheet: View {
             .disabled(busy)
 
             HStack(spacing: 10) {
-                Button("사진 복사") { copyPhoto() }.buttonStyle(FillButtonStyle()).disabled(busy)
+                Button(isVideo ? "영상 복사" : "사진 복사") { copyPhoto() }.buttonStyle(FillButtonStyle()).disabled(busy)
                 Button("글 복사") {
                     UIPasteboard.general.string = caption
                     copied += 1
@@ -439,6 +447,8 @@ struct UseSheet: View {
         }
     }
 
+    private var isVideo: Bool { asset.mediaType == .video }
+
     private func record() {
         let value = cleanLink(link)
         store.update([recordKey]) { r in
@@ -455,7 +465,7 @@ struct UseSheet: View {
             let file = await library.shareFile(asset)
             busy = false
             guard let file else {
-                toast("사진을 가져오지 못했어요 (iCloud 원본)")
+                toast(isVideo ? "영상을 가져오지 못했어요 (iCloud 원본)" : "사진을 가져오지 못했어요 (iCloud 원본)")
                 return
             }
             let items: [Any] = text.isEmpty ? [file] : [file, text]
@@ -471,6 +481,23 @@ struct UseSheet: View {
 
     private func copyPhoto() {
         busy = true
+        if isVideo {
+            Task {
+                // 영상은 파일 그대로 붙여 넣을 수 있게 형식을 달아 복사한다
+                let file = await library.videoFile(asset)
+                busy = false
+                guard let file, let data = try? Data(contentsOf: file) else {
+                    toast("영상을 가져오지 못했어요 (iCloud 원본)")
+                    return
+                }
+                try? FileManager.default.removeItem(at: file)
+                let type = UTType(filenameExtension: file.pathExtension) ?? .movie
+                UIPasteboard.general.setData(data, forPasteboardType: type.identifier)
+                copied += 1
+                toast("영상을 복사했어요")
+            }
+            return
+        }
         Task {
             let image = await library.original(asset)
             busy = false
@@ -482,6 +509,31 @@ struct UseSheet: View {
                 toast("사진을 가져오지 못했어요 (iCloud 원본)")
             }
         }
+    }
+}
+
+/// 상세 화면의 영상 — 들어오면 받아서 재생기를 띄우고, 나가면 멈춘다
+struct VideoBox: View {
+    let asset: PHAsset
+    @EnvironmentObject private var library: PhotoLibrary
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        ZStack {
+            if let player {
+                VideoPlayer(player: player)
+            } else {
+                Thumb(asset: asset, side: 430, fit: true)
+                ProgressView().tint(.white)
+            }
+        }
+        .background(Color.black)
+        .task(id: asset.localIdentifier) {
+            player?.pause()
+            player = nil
+            if let item = await library.playerItem(asset) { player = AVPlayer(playerItem: item) }
+        }
+        .onDisappear { player?.pause() }
     }
 }
 

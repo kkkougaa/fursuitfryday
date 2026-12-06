@@ -185,6 +185,12 @@ struct Thumb: View {
                     .aspectRatio(contentMode: fit ? .fit : .fill)
             }
         }
+        .overlay(alignment: .bottomLeading) {
+            // 영상은 ▶ 와 길이를 붙인다. 작은 썸네일(아바타 크기)에는 생략.
+            if asset.mediaType == .video, !fit, side >= 80 {
+                VideoBadge(duration: asset.duration).padding(6)
+            }
+        }
         .task(id: asset.localIdentifier) {
             image = nil
             library.thumbnail(asset, side: side) { got in
@@ -193,6 +199,29 @@ struct Thumb: View {
         }
         .accessibilityHidden(true)
     }
+}
+
+/// 영상 표시 — ▶ 0:12
+struct VideoBadge: View {
+    let duration: TimeInterval
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "play.fill").font(.system(size: 9, weight: .bold))
+            Text(videoLength(duration)).font(.system(size: 11, weight: .bold)).monospacedDigit()
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 6)
+        .frame(height: 20)
+        .background(Color.black.opacity(0.55), in: Capsule())
+        .accessibilityLabel("영상 \(videoLength(duration))")
+    }
+}
+
+/// 영상 길이 — 1:05, 1시간이 넘으면 1:02:03
+func videoLength(_ t: TimeInterval) -> String {
+    let s = max(0, Int(t.rounded()))
+    return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
 }
 
 /// 줄이 넘치면 다음 줄로 내려가는 칩 배치

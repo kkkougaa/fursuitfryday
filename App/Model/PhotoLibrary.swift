@@ -1,3 +1,4 @@
+import AVFoundation
 import Photos
 import SwiftUI
 import UIKit
@@ -83,7 +84,9 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
 
     nonisolated private static var imageOptions: PHFetchOptions {
         let o = PHFetchOptions()
-        o.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+        // 영상도 같이 — 행사에서 찍은 짧은 클립도 같은 기록(행사·사진사·사용 이력)으로 다룬다
+        o.predicate = NSPredicate(format: "mediaType == %d || mediaType == %d",
+                                  PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
         o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
         return o
     }
@@ -332,8 +335,38 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         }
     }
 
-    /// 공유 시트에 넘길 JPEG 파일 — 어느 앱에서나 받게 한다
+    /// 영상 재생용. iCloud 에만 있으면 내려받는다.
+    func playerItem(_ asset: PHAsset) async -> AVPlayerItem? {
+        await withCheckedContinuation { (c: CheckedContinuation<AVPlayerItem?, Never>) in
+            let o = PHVideoRequestOptions()
+            o.isNetworkAccessAllowed = true
+            o.deliveryMode = .automatic
+            PHImageManager.default().requestPlayerItem(forVideo: asset, options: o) { item, _ in
+                c.resume(returning: item)
+            }
+        }
+    }
+
+    /// 영상 원본을 임시 파일로. 편집한 영상이면 편집본을 쓴다.
+    func videoFile(_ asset: PHAsset) async -> URL? {
+        let resources = PHAssetResource.assetResources(for: asset)
+        guard let res = resources.first(where: { $0.type == .fullSizeVideo }) ?? resources.first(where: { $0.type == .video })
+        else { return nil }
+        let ext = (res.originalFilename as NSString).pathExtension.lowercased()
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fursuitfryday-\(UUID().uuidString.prefix(8)).\(ext.isEmpty ? "mov" : ext)")
+        let o = PHAssetResourceRequestOptions()
+        o.isNetworkAccessAllowed = true
+        return await withCheckedContinuation { (c: CheckedContinuation<URL?, Never>) in
+            PHAssetResourceManager.default().writeData(for: res, toFile: url, options: o) { error in
+                c.resume(returning: error == nil ? url : nil)
+            }
+        }
+    }
+
+    /// 공유 시트에 넘길 파일 — 사진은 JPEG 로 바꿔 어느 앱에서나 받게 하고, 영상은 원본 그대로
     func shareFile(_ asset: PHAsset) async -> URL? {
+        if asset.mediaType == .video { return await videoFile(asset) }
         guard let image = await original(asset), let data = image.jpegData(compressionQuality: 0.95) else { return nil }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("fursuitfryday-\(UUID().uuidString.prefix(8)).jpg")
         do {
