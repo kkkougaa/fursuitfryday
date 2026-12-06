@@ -1085,10 +1085,12 @@ function assignSheet(kind, after) {
   };
 
   openSheet(`<h3>${t('assign.pick', { label })}</h3><p class="lead">${t('assign.lead', { n: fmt(ids.length) })}</p>`
+    /* 새로 만들기는 목록 맨 앞에 둔다 — 목록이 길어지면 끝까지 내려야
+       보이던 버튼이라, 처음 보는 사진사를 붙일 때 매번 스크롤해야 했다. */
+    + `<button class="btn sub" id="as-new" style="width:100%;margin-bottom:8px">${ic('plus', 17, 2.2)}${t('assign.new', { label })}</button>`
     + `<div id="as-srch"></div>`
     + `<div class="opts" id="as-list"></div>`
-    + `<button class="btn sub" id="as-new" style="width:100%">${ic('plus', 17, 2.2)}${t('assign.new', { label })}</button>`
-    + (kind === 'person' ? '' : `<button class="btn sub" id="as-unknown" style="width:100%;margin-top:8px">${ic('info', 17, 2)}${t('assign.unknown', { label })}</button>`)
+    + (kind === 'person' ? '' : `<button class="btn sub" id="as-unknown" style="width:100%">${ic('info', 17, 2)}${t('assign.unknown', { label })}</button>`)
     + (list.length ? `<button class="btn sub" id="as-clear" style="width:100%;margin-top:8px">${t('assign.clear', { label })}</button>` : ''));
 
   const listBox = $('#as-list');
@@ -1210,9 +1212,9 @@ function pickInto(kind, s, after) {
 
   openSheet(`<h3>${t('assign.pick', { label })}</h3>`
     + `<p class="lead">${t(kind === 'event' ? 'assign.pickEventLead' : 'assign.pickShooterLead')}</p>`
+    + `<button class="btn sub" id="ab-new" style="width:100%;margin-bottom:8px">${ic('plus', 17, 2.2)}${t('assign.new', { label })}</button>`
     + `<div class="opts" id="ab-list">${rows}</div>`
-    + `<button class="btn sub" id="ab-new" style="width:100%">${ic('plus', 17, 2.2)}${t('assign.new', { label })}</button>`
-    + `<button class="btn sub" id="ab-unk" style="width:100%;margin-top:8px">${ic('info', 17, 2)}${t('assign.unknown', { label })}</button>`
+    + `<button class="btn sub" id="ab-unk" style="width:100%">${ic('info', 17, 2)}${t('assign.unknown', { label })}</button>`
     + `<button class="btn sub" id="ab-none" style="width:100%;margin-top:8px">${t('assign.clear', { label })}</button>`
     + `<button class="btn sub" id="ab-back" style="width:100%;margin-top:8px">${ic('chevL', 17, 2.2)}${t('assign.back')}</button>`);
 
