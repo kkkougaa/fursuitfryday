@@ -21,6 +21,8 @@ jobs:
   build:
     if: github.ref != 'refs/heads/testflight'
     runs-on: macos-15
+    permissions:
+      contents: write
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -53,6 +55,30 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
             build 2>&1 | tee build.log
+
+      # ios 브랜치: 무서명 ipa 를 만들어 GitHub 릴리스에 붙인다 (사이드로드용)
+      - name: 무서명 ipa 만들기
+        if: github.ref == 'refs/heads/ios'
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          test -n "$APP"
+          rm -rf Payload && mkdir Payload
+          cp -R "$APP" Payload/
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "Payload/$(basename "$APP")/Info.plist" || echo dev)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          zip -qr "FursuitFryday-${VERSION}-${{ github.run_number }}-unsigned.ipa" Payload
+
+      - name: GitHub 릴리스에 올리기
+        if: github.ref == 'refs/heads/ios'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="ios-v${VERSION}-${{ github.run_number }}"
+          gh release create "$TAG" *-unsigned.ipa \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "iOS ${VERSION} (${{ github.run_number }}) · 무서명" \
+            --notes "무서명 ipa (사이드로드용). 커밋: ${{ github.sha }}"
 
       - name: 오류 요약
         if: failure()
