@@ -34,6 +34,9 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     private let store: CatalogStore
     private let images = PHCachingImageManager()
     private var observing = false
+    /// 사진첩은 앱이 붙잡고 있는 조회 결과가 바뀔 때만 변경 알림을 보낸다.
+    /// 읽고 바로 버리면 앨범에 사진을 넣어도 알림이 안 와서 화면이 그대로였다.
+    private var watched: [AnyObject] = []
     private var loading = false
     private var again = false
     private let keysURL: URL
@@ -164,24 +167,46 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         }
         loading = true
         Task.detached(priority: .userInitiated) { [weak self] in
-            let (title, found) = Self.fetch(sourceId)
-            await self?.finish(title, found)
+            let (title, found, results) = Self.fetch(sourceId)
+            await self?.finish(title, found, results)
         }
     }
 
-    nonisolated private static func fetch(_ sourceId: String) -> (String, [PHAsset]) {
-        if let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [sourceId], options: nil).firstObject {
-            return (album.localizedTitle ?? "", assets(in: album))
+    /// 사진과 함께, 변경 알림을 받으려고 붙잡아 둘 조회 결과도 돌려준다
+    nonisolated private static func fetch(_ sourceId: String) -> (String, [PHAsset], [AnyObject]) {
+        let albumResult = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [sourceId], options: nil)
+        if let album = albumResult.firstObject {
+            let result = PHAsset.fetchAssets(in: album, options: imageOptions)
+            return (album.localizedTitle ?? "", list(result), [albumResult, result])
         }
-        if let list = PHCollectionList.fetchCollectionLists(withLocalIdentifiers: [sourceId], options: nil).firstObject {
-            // 폴더를 골랐으면 그 안 앨범들의 사진을 한데 모은다
-            return (list.localizedTitle ?? "", albums(in: list).flatMap { assets(in: $0) })
+        let listResult = PHCollectionList.fetchCollectionLists(withLocalIdentifiers: [sourceId], options: nil)
+        if let folder = listResult.firstObject {
+            // 폴더를 골랐으면 그 안 앨범들의 사진을 한데 모은다.
+            // 폴더 안 앨범 목록도 붙잡아 두어야 새 앨범이 생긴 것도 알 수 있다.
+            let inside = PHCollection.fetchCollections(in: folder, options: nil)
+            var found: [PHAsset] = []
+            var results: [AnyObject] = [listResult, inside]
+            inside.enumerateObjects { c, _, _ in
+                guard let album = c as? PHAssetCollection else { return }
+                let result = PHAsset.fetchAssets(in: album, options: imageOptions)
+                found += list(result)
+                results.append(result)
+            }
+            return (folder.localizedTitle ?? "", found, results)
         }
-        return ("", [])
+        return ("", [], [])
     }
 
-    private func finish(_ title: String, _ found: [PHAsset]) {
+    nonisolated private static func list(_ result: PHFetchResult<PHAsset>) -> [PHAsset] {
+        var out: [PHAsset] = []
+        out.reserveCapacity(result.count)
+        result.enumerateObjects { a, _, _ in out.append(a) }
+        return out
+    }
+
+    private func finish(_ title: String, _ found: [PHAsset], _ results: [AnyObject]) {
         loading = false
+        watched = results
         sourceTitle = title
         var seen: [String: PHAsset] = [:]
         var flat: [PHAsset] = []
