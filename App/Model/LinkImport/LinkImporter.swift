@@ -21,6 +21,9 @@ final class LinkImporter: ObservableObject {
     @Published var phase: Phase = .idle
     @Published private(set) var listing: RemoteListing?
     @Published var picked: Set<String> = []
+    /// 폴더 이름에 내 닉네임·퍼슈트 이름·X 아이디가 적힌 항목 ID, 목록 순
+    /// (한 링크에 여러 사람 폴더가 섞여 올 때 — "코우가 님" 폴더 같은 것)
+    @Published private(set) var named: [String] = []
     /// 내 퍼슈트로 보이는 항목 ID, 닮은 순
     @Published private(set) var mine: [String] = []
     /// 나머지의 정렬 순서 (본보기가 모자라면 닮은 순, 아니면 목록 순서)
@@ -61,6 +64,19 @@ final class LinkImporter: ObservableObject {
     }
 
     func pickMine() { picked.formUnion(mine.filter { !already.contains($0) }) }
+    func pickNamed() { picked.formUnion(named.filter { !already.contains($0) }) }
+
+    /// 폴더 이름에서 찾을 내 이름들. 공백·대소문자는 무시한다.
+    static func myNames(_ catalog: Catalog) -> [String] {
+        var raw = [catalog.me.nick, catalog.me.x ?? ""]
+        for suit in catalog.suits { raw += [suit.name, suit.x ?? ""] }
+        let names = raw.map { Self.squash(normX($0) ?? $0) }.filter { $0.count >= 2 }
+        return Array(Set(names))
+    }
+
+    static func squash(_ s: String) -> String {
+        s.lowercased().filter { !$0.isWhitespace && $0 != "@" }
+    }
 
     func cancel() {
         work?.cancel()
@@ -76,6 +92,7 @@ final class LinkImporter: ObservableObject {
         listing = nil
         picked = []
         mine = []
+        named = []
         rest = []
         analyzed = 0
         thumbs = [:]
@@ -91,7 +108,14 @@ final class LinkImporter: ObservableObject {
                 self.listing = listing
                 let done = store.catalog.imported ?? [:]
                 self.already = Set(listing.items.filter { done[listing.importKey($0)] != nil }.map(\.id))
-                self.rest = listing.items.map(\.id)
+                let names = Self.myNames(store.catalog)
+                self.named = names.isEmpty ? [] : listing.items.filter { item in
+                    // 폴더 경로와 파일 이름 둘 다 본다 ("코우가 님/DSC_01.jpg", "kouga_001.jpg")
+                    let f = Self.squash((item.folder ?? "") + "/" + item.name)
+                    return names.contains { f.contains($0) }
+                }.map(\.id)
+                let named = Set(self.named)
+                self.rest = listing.items.map(\.id).filter { !named.contains($0) }
                 self.prefill(listing, store: store)
                 self.phase = .choosing
                 await self.analyze(listing, source: source, store: store)
@@ -151,7 +175,7 @@ final class LinkImporter: ObservableObject {
                 analyzed += 1
                 if let distance {
                     distances[id] = distance
-                    if sure && ready {
+                    if sure && ready && !named.contains(id) {
                         mine.append(id)
                         mine.sort { (distances[$0] ?? .infinity) < (distances[$1] ?? .infinity) }
                         rest.removeAll { $0 == id }

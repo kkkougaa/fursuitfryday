@@ -113,6 +113,11 @@ struct LinkImportView: View {
                         .font(.system(size: 13)).foregroundStyle(Tone.g600)
                 }
                 pickers
+                if !importer.named.isEmpty {
+                    section("📁 내 이름이 적힌 폴더", count: importer.named.count, ids: importer.named) {
+                        Button("이것만 고르기") { importer.pickNamed() }.font(.system(size: 14, weight: .bold))
+                    }
+                }
                 if importer.noExemplars {
                     Text("내 퍼슈트를 몇 장 태그해 두면, 여기서 내 퍼슈트 사진을 먼저 보여 줄게요. 지금은 닮은 순으로 세웠어요.")
                         .font(.system(size: 13)).foregroundStyle(Tone.g600)
@@ -121,7 +126,7 @@ struct LinkImportView: View {
                         Button("이것만 고르기") { importer.pickMine() }.font(.system(size: 14, weight: .bold))
                     }
                 }
-                section(importer.mine.isEmpty ? "사진" : "나머지", count: importer.rest.count, ids: importer.rest) {
+                section(importer.mine.isEmpty && importer.named.isEmpty ? "사진" : "나머지", count: importer.rest.count, ids: importer.rest) {
                     if importer.analyzed < total {
                         Text("분석 중 \(importer.analyzed) / \(total)").font(.system(size: 12)).foregroundStyle(Tone.g600)
                     }
