@@ -68,8 +68,9 @@ enum LinkHTTP {
 
     /// 쿠키를 공급처마다 따로 담는 세션
     static func session() -> URLSession {
+        // ephemeral 은 처음부터 세션 전용 쿠키 통을 갖는다. HTTPCookieStorage() 를 새로 만들어 끼우면
+        // iOS 에서는 쿠키를 담지 않아서 마이박스가 "Invalid Folder Cookie" 를 돌려줬다.
         let c = URLSessionConfiguration.ephemeral
-        c.httpCookieStorage = HTTPCookieStorage()
         c.httpCookieAcceptPolicy = .always
         c.timeoutIntervalForRequest = 30
         c.timeoutIntervalForResource = 60 * 30

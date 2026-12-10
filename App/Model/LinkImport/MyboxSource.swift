@@ -17,13 +17,28 @@ struct MyboxSource: LinkSource {
 
     private var key: String { shareKey.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? shareKey }
 
-    private func get(_ path: String, _ query: String) async throws -> [String: Any] {
+    /// 링크 정보가 준 쿠키를 직접 들고 다닌다. 세션 쿠키 통에만 맡기면 기기에서 빠지는 일이 있었다.
+    private let jar = CookieJar()
+
+    private var headers: [String: String] {
+        var h = Self.headers
+        if let c = jar.header { h["Cookie"] = c }
+        return h
+    }
+
+    private func get(_ path: String, _ query: String, retry: Bool = true) async throws -> [String: Any] {
         guard let url = URL(string: "\(Self.api)\(path)?\(query)") else { throw LinkError.network }
-        let obj = try await LinkHTTP.json(session, url, headers: Self.headers)
-        guard (obj["code"] as? String) == "0" || (obj["code"] as? Int) == 0, let result = obj["result"] as? [String: Any] else {
-            throw LinkError.notFound
+        let (data, resp) = try await LinkHTTP.data(session, url, headers: headers)
+        jar.take(resp)
+        guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { throw LinkError.network }
+        let code = (obj["code"] as? String) ?? (obj["code"] as? NSNumber)?.stringValue
+        if code == "0", let result = obj["result"] as? [String: Any] { return result }
+        // 4209 = 폴더 쿠키 없음/만료 — 링크 정보를 다시 받아 쿠키를 새로 받고 한 번 더
+        if code == "4209", retry, path != "/service/v2/link/property" {
+            _ = try await get("/service/v2/link/property", "shareKey=\(key)", retry: false)
+            return try await get(path, query, retry: false)
         }
-        return result
+        throw LinkError.notFound
     }
 
     func list() async throws -> RemoteListing {
@@ -39,7 +54,7 @@ struct MyboxSource: LinkSource {
 
         // 공유 페이지처럼 열람 횟수를 한 번 쓴다 — 사진사가 정한 제한을 지키려고. 실패해도 계속 읽는다.
         if let url = URL(string: "\(Self.api)/service/v2/share/link/decrease/\(root)/accessCount") {
-            _ = try? await LinkHTTP.data(session, url, method: "PATCH", headers: Self.headers)
+            _ = try? await LinkHTTP.data(session, url, method: "PATCH", headers: headers)
         }
 
         if p["resourceType"] as? String == "file" {
@@ -88,18 +103,43 @@ struct MyboxSource: LinkSource {
     }
 
     func thumbnail(_ item: RemoteItem) async throws -> Data {
-        try await LinkHTTP.data(session, item.thumbURL, headers: Self.headers).0
+        try await LinkHTTP.data(session, item.thumbURL, headers: headers).0
     }
 
     func download(_ item: RemoteItem, to dir: URL) async throws -> URL {
         guard let url = URL(string: "https://files.mybox.naver.com/file/download.api?resourceKey=\(item.id)&linkAction=true&svcType=WEB")
         else { throw LinkError.network }
-        let (file, resp) = try await LinkHTTP.file(session, url, name: item.name, to: dir, headers: Self.headers)
-        // 쿠키가 없거나 만료되면 JSON 오류가 200 으로 온다
-        if (resp.mimeType ?? "").contains("json") {
+        if jar.header == nil { _ = try await get("/service/v2/link/property", "shareKey=\(key)", retry: false) }
+        for attempt in 0..<2 {
+            let (file, resp) = try await LinkHTTP.file(session, url, name: item.name, to: dir, headers: headers)
+            // 쿠키가 없거나 만료되면 JSON 오류가 200 으로 온다 — 쿠키를 새로 받고 한 번 더
+            guard (resp.mimeType ?? "").contains("json") else { return file }
             try? FileManager.default.removeItem(at: file)
-            throw LinkError.network
+            if attempt == 0 { _ = try await get("/service/v2/link/property", "shareKey=\(key)", retry: false) }
         }
-        return file
+        throw LinkError.network
+    }
+}
+
+/// 응답의 Set-Cookie 에서 마이박스 쿠키를 꺼내 담아 둔다
+final class CookieJar: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cookies: [String: String] = [:]
+
+    var header: String? {
+        lock.lock(); defer { lock.unlock() }
+        return cookies.isEmpty ? nil : cookies.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
+    }
+
+    func take(_ resp: HTTPURLResponse) {
+        guard let url = resp.url else { return }
+        var fields: [String: String] = [:]
+        for (k, v) in resp.allHeaderFields {
+            if let k = k as? String, let v = v as? String { fields[k] = v }
+        }
+        let found = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
+        guard !found.isEmpty else { return }
+        lock.lock(); defer { lock.unlock() }
+        for c in found { cookies[c.name] = c.value }
     }
 }
