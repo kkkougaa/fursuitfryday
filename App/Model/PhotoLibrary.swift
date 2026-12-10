@@ -101,8 +101,10 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         return o
     }
 
-    nonisolated private static func order(_ album: PHAssetCollection, base: Int, into map: inout [String: Int]) {
+    nonisolated private static func order(_ album: PHAssetCollection, base: Int) -> [String: Int] {
+        var map: [String: Int] = [:]
         PHAsset.fetchAssets(in: album, options: addedOptions).enumerateObjects { a, i, _ in map[a.localIdentifier] = base + i }
+        return map
     }
 
     nonisolated private static func albums(in list: PHCollectionList) -> [PHAssetCollection] {
@@ -195,7 +197,7 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         let albumResult = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [sourceId], options: nil)
         if let album = albumResult.firstObject {
             let result = PHAsset.fetchAssets(in: album, options: imageOptions)
-            Self.order(album, base: 0, into: &order)
+            order = Self.order(album, base: 0)
             return (album.localizedTitle ?? "", list(result), [albumResult, result], order)
         }
         let listResult = PHCollectionList.fetchCollectionLists(withLocalIdentifiers: [sourceId], options: nil)
@@ -209,7 +211,7 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             inside.enumerateObjects { c, _, _ in
                 guard let album = c as? PHAssetCollection else { return }
                 let result = PHAsset.fetchAssets(in: album, options: imageOptions)
-                Self.order(album, base: base, into: &order)
+                order.merge(Self.order(album, base: base)) { a, _ in a }
                 // 다른 앨범의 사진끼리는 이웃으로 보지 않게 크게 띄운다
                 base += result.count + 1000
                 found += list(result)
