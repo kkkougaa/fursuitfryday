@@ -30,6 +30,9 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     @Published private(set) var all: [PHAsset] = []
     /// 로컬 ID → 기록 키
     @Published private(set) var keys: [String: String] = [:]
+    /// 로컬 ID → 앨범에 넣은 순서. 촬영 시각이 아니라 **저장한 순서**로 이웃을 찾을 때 쓴다.
+    /// 앨범을 정렬 없이 읽으면 넣은 순서대로 온다. 폴더면 앨범마다 매기고 앨범 사이를 크게 띄운다.
+    private(set) var addedOrder: [String: Int] = [:]
 
     private(set) var byId: [String: PHAsset] = [:]
     private let store: CatalogStore
@@ -89,6 +92,17 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
                                   PHAssetMediaType.image.rawValue, PHAssetMediaType.video.rawValue)
         o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
         return o
+    }
+
+    /// 정렬 없이 — 앨범에 넣은 순서 그대로
+    nonisolated private static var addedOptions: PHFetchOptions {
+        let o = PHFetchOptions()
+        o.predicate = imageOptions.predicate
+        return o
+    }
+
+    nonisolated private static func order(_ album: PHAssetCollection, base: Int, into map: inout [String: Int]) {
+        PHAsset.fetchAssets(in: album, options: addedOptions).enumerateObjects { a, i, _ in map[a.localIdentifier] = base + i }
     }
 
     nonisolated private static func albums(in list: PHCollectionList) -> [PHAssetCollection] {
@@ -170,17 +184,19 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         }
         loading = true
         Task.detached(priority: .userInitiated) { [weak self] in
-            let (title, found, results) = Self.fetch(sourceId)
-            await self?.finish(title, found, results)
+            let (title, found, results, order) = Self.fetch(sourceId)
+            await self?.finish(title, found, results, order)
         }
     }
 
     /// 사진과 함께, 변경 알림을 받으려고 붙잡아 둘 조회 결과도 돌려준다
-    nonisolated private static func fetch(_ sourceId: String) -> (String, [PHAsset], [AnyObject]) {
+    nonisolated private static func fetch(_ sourceId: String) -> (String, [PHAsset], [AnyObject], [String: Int]) {
+        var order: [String: Int] = [:]
         let albumResult = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [sourceId], options: nil)
         if let album = albumResult.firstObject {
             let result = PHAsset.fetchAssets(in: album, options: imageOptions)
-            return (album.localizedTitle ?? "", list(result), [albumResult, result])
+            Self.order(album, base: 0, into: &order)
+            return (album.localizedTitle ?? "", list(result), [albumResult, result], order)
         }
         let listResult = PHCollectionList.fetchCollectionLists(withLocalIdentifiers: [sourceId], options: nil)
         if let folder = listResult.firstObject {
@@ -189,15 +205,19 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             let inside = PHCollection.fetchCollections(in: folder, options: nil)
             var found: [PHAsset] = []
             var results: [AnyObject] = [listResult, inside]
+            var base = 0
             inside.enumerateObjects { c, _, _ in
                 guard let album = c as? PHAssetCollection else { return }
                 let result = PHAsset.fetchAssets(in: album, options: imageOptions)
+                Self.order(album, base: base, into: &order)
+                // 다른 앨범의 사진끼리는 이웃으로 보지 않게 크게 띄운다
+                base += result.count + 1000
                 found += list(result)
                 results.append(result)
             }
-            return (folder.localizedTitle ?? "", found, results)
+            return (folder.localizedTitle ?? "", found, results, order)
         }
-        return ("", [], [])
+        return ("", [], [], [:])
     }
 
     nonisolated private static func list(_ result: PHFetchResult<PHAsset>) -> [PHAsset] {
@@ -207,8 +227,9 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         return out
     }
 
-    private func finish(_ title: String, _ found: [PHAsset], _ results: [AnyObject]) {
+    private func finish(_ title: String, _ found: [PHAsset], _ results: [AnyObject], _ order: [String: Int]) {
         loading = false
+        addedOrder = order
         watched = results
         sourceTitle = title
         var seen: [String: PHAsset] = [:]
