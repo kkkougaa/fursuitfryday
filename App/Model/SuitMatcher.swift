@@ -223,6 +223,40 @@ actor SuitMatcher {
         return best.sorted { $0.value < $1.value }.map(\.key)
     }
 
+    // MARK: 링크 미리보기
+
+    /// 내 퍼슈트 중 하나로 본보기가 3장 이상 있는가 — 없으면 "내 퍼슈트로 보여요"를 가를 기준이 없다
+    func ready(for suits: Set<String>) -> Bool {
+        load()
+        var counts: [String: Int] = [:]
+        for ex in saved.exemplars.values where suits.contains(ex.suitId) { counts[ex.suitId, default: 0] += 1 }
+        return counts.values.contains { $0 >= Self.minSamples }
+    }
+
+    /// 사진첩 밖의 그림이 내 퍼슈트로 보이는가. 조각마다 1등 퍼슈트가 내 퍼슈트이고 추천 기준
+    /// (한계·2등과의 차이)을 넘으면 sure. distance 는 내 퍼슈트까지 가장 가까운 거리 — 기준을 못 넘어도 정렬에 쓴다.
+    /// 본보기가 하나도 없으면 nil.
+    func mine(_ image: CGImage, suits: Set<String>) -> (sure: Bool, distance: Float)? {
+        load()
+        guard !saved.exemplars.isEmpty, !suits.isEmpty else { return nil }
+        var sure = false
+        var nearest = Float.greatestFiniteMagnitude
+        for part in Self.prints(image: image) {
+            let ranked = ranking(part)
+            if let d = ranked.first(where: { suits.contains($0.suit) })?.distance { nearest = min(nearest, d) }
+            guard let top = ranked.first, suits.contains(top.suit) else { continue }
+            let runnerUp = ranked.dropFirst().first?.distance
+            if let cap = limits[top.suit] ?? pooledLimit {
+                guard top.distance <= cap else { continue }
+                if let runnerUp, top.distance > runnerUp * Self.margin { continue }
+            } else {
+                guard let runnerUp, top.distance <= runnerUp * Self.coldMargin else { continue }
+            }
+            sure = true
+        }
+        return nearest < .greatestFiniteMagnitude ? (sure, nearest) : nil
+    }
+
     /// 사용자가 "아니야"라고 한 추천. 이 사진에는 다시 묻지 않고, 그 거리부터는 이 퍼슈트로 추천하지 않는다.
     func reject(localId: String, key: String, suitId: String) {
         load()
@@ -239,6 +273,14 @@ actor SuitMatcher {
     private func prints(_ localId: String) -> [[Float]] {
         if let cached = printCache[localId] { return cached.map(Self.unpack) }
         guard let image = Self.image(localId) else { return [] }
+        let out = Self.prints(image: image)
+        printCache[localId] = out.map(Self.pack)
+        printsDirty = true
+        return out
+    }
+
+    /// 그림 하나에서 피사체 조각별 특징값. 사진첩 밖의 그림(링크 미리보기)에도 쓴다.
+    private static func prints(image: CGImage) -> [[Float]] {
         var out: [[Float]] = []
         let handler = VNImageRequestHandler(cgImage: image, options: [:])
         let mask = VNGenerateForegroundInstanceMaskRequest()
@@ -255,8 +297,6 @@ actor SuitMatcher {
             }
         }
         if out.isEmpty, let v = Self.featurePrint(handler) { out.append(v) }
-        printCache[localId] = out.map(Self.pack)
-        printsDirty = true
         return out
     }
 
