@@ -278,13 +278,13 @@ enum Avatars {
         var text: String {
             switch self {
             case .notFound: return "그 아이디로 프로필 사진을 찾지 못했어요"
-            case .limited: return "호출 한도에 걸렸어요. 설정에서 unavatar 키를 넣으면 풀립니다"
+            case .limited: return "지금은 프로필 사진 서비스가 바빠요. 잠시 뒤 다시 해 보거나, 설정에서 unavatar 키를 넣어 주세요"
             case .network: return "프로필 사진을 받아오지 못했어요"
             }
         }
     }
 
-    /// X 프로필 사진을 unavatar.io 에서 받는다. 보내는 것은 X 아이디뿐이다.
+    /// X 프로필 사진을 fxtwitter 에서 받고, 안 되면 unavatar.io 에서 받는다. 보내는 것은 X 아이디뿐이다.
     static func fetch(x: String, force: Bool = false) async throws -> Data {
         // 한 번 받은 사진은 기기에 둔다 — 같은 아이디를 다시 물어 호출 한도를 쓰지 않게. 30일이 지나면 새로 받는다.
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("avatars")
@@ -299,7 +299,45 @@ enum Avatars {
         return fresh
     }
 
+    /// fxtwitter 를 먼저 묻는다 — 키도 호출 한도 걱정도 없고, 큰 사진(400px)을 바로 준다.
+    /// 없는 아이디라고 분명히 답하면 거기서 끝내고, 그 밖의 실패만 unavatar 로 넘어간다.
     private static func download(x: String) async throws -> Data {
+        do {
+            return try await fromFxTwitter(x: x)
+        } catch Failure.notFound {
+            throw Failure.notFound
+        } catch {
+            return try await fromUnavatar(x: x)
+        }
+    }
+
+    private static func fromFxTwitter(x: String) async throws -> Data {
+        guard let handle = x.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+              let api = URL(string: "https://api.fxtwitter.com/\(handle)") else { throw Failure.network }
+        var req = URLRequest(url: api)
+        // 이름표가 없으면 사람 브라우저로 보고 안내 페이지로 돌려보낸다
+        req.setValue("FursuitFryday-iOS", forHTTPHeaderField: "User-Agent")
+        guard let (data, resp) = try? await URLSession.shared.data(for: req) else { throw Failure.network }
+        switch (resp as? HTTPURLResponse)?.statusCode {
+        case 200: break
+        case 404: throw Failure.notFound
+        case 429: throw Failure.limited
+        default: throw Failure.network
+        }
+        struct Body: Decodable {
+            struct User: Decodable { let avatar_url: String? }
+            let user: User?
+        }
+        // 기본 주소는 48px(_normal) 이라 400px 로 바꿔 받는다
+        guard let raw = (try? JSONDecoder().decode(Body.self, from: data))?.user?.avatar_url,
+              let big = URL(string: raw.replacingOccurrences(of: "_normal.", with: "_400x400.")),
+              let (img, imgResp) = try? await URLSession.shared.data(from: big),
+              (imgResp as? HTTPURLResponse)?.statusCode == 200,
+              let image = UIImage(data: img), let small = square(image, side: 96) else { throw Failure.network }
+        return small
+    }
+
+    private static func fromUnavatar(x: String) async throws -> Data {
         var c = URLComponents(string: "https://unavatar.io/x/\(x)")!
         c.queryItems = [URLQueryItem(name: "fallback", value: "false")]
         if let key = UserDefaults.standard.string(forKey: "fff.unavatar.pk"), !key.isEmpty {
