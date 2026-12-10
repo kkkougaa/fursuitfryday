@@ -261,11 +261,38 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         var text: String { "폴더가 아니라 앨범을 골라야 넣을 수 있어요" }
     }
 
-    /// 파일 앱에서 고른 사진을 사진첩에 저장하고 고른 앨범에 넣는다.
-    /// 파일 이름을 원본 이름으로 남긴다 — 사진사별 파일명 규칙이 그 이름을 본다.
-    func importFiles(_ urls: [URL], progress: @escaping @MainActor (Int) -> Void) async throws -> Int {
+    /// 따라가는 곳이 앨범인지 확인하고 그 ID 를 준다. 폴더면 사진을 넣을 수 없다.
+    func requireAlbum() throws -> String {
         guard let sourceId, PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [sourceId], options: nil).firstObject != nil
         else { throw AlbumError.notAlbum }
+        return sourceId
+    }
+
+    /// 파일 하나를 사진첩에 저장하고 따라가는 앨범에 넣는다. 새 사진의 로컬 ID 를 준다.
+    /// 파일 이름을 원본 이름으로 남긴다 — 사진사별 파일명 규칙이 그 이름을 본다.
+    func save(file: URL, name: String, isVideo: Bool) async -> String? {
+        guard let albumId = try? requireAlbum() else { return nil }
+        let created = Box<String?>(nil)
+        let ok: Bool = await withCheckedContinuation { c in
+            PHPhotoLibrary.shared().performChanges({
+                let options = PHAssetResourceCreationOptions()
+                options.originalFilename = name
+                let request = PHAssetCreationRequest.forAsset()
+                request.addResource(with: isVideo ? .video : .photo, fileURL: file, options: options)
+                if let placeholder = request.placeholderForCreatedAsset {
+                    created.value = placeholder.localIdentifier
+                    if let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [albumId], options: nil).firstObject {
+                        PHAssetCollectionChangeRequest(for: album)?.addAssets([placeholder] as NSArray)
+                    }
+                }
+            }, completionHandler: { success, _ in c.resume(returning: success) })
+        }
+        return ok ? created.value : nil
+    }
+
+    /// 파일 앱에서 고른 사진을 사진첩에 저장하고 고른 앨범에 넣는다.
+    func importFiles(_ urls: [URL], progress: @escaping @MainActor (Int) -> Void) async throws -> Int {
+        _ = try requireAlbum()
         var done = 0
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
@@ -278,20 +305,9 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
                 return (try? data.write(to: temp)) != nil
             }.value
             guard copied else { continue }
-            let ok: Bool = await withCheckedContinuation { c in
-                PHPhotoLibrary.shared().performChanges({
-                    let options = PHAssetResourceCreationOptions()
-                    options.originalFilename = name
-                    let request = PHAssetCreationRequest.forAsset()
-                    request.addResource(with: .photo, fileURL: temp, options: options)
-                    if let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [sourceId], options: nil).firstObject,
-                       let placeholder = request.placeholderForCreatedAsset {
-                        PHAssetCollectionChangeRequest(for: album)?.addAssets([placeholder] as NSArray)
-                    }
-                }, completionHandler: { success, _ in c.resume(returning: success) })
-            }
+            let saved = await save(file: temp, name: name, isVideo: false)
             try? FileManager.default.removeItem(at: temp)
-            if ok {
+            if saved != nil {
                 done += 1
                 progress(done)
             }
