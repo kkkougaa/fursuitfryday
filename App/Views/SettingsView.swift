@@ -51,6 +51,10 @@ struct SettingsView: View {
                     SettingLabel(icon: "calendar.badge.clock", color: "amber", title: "금요일 블록")
                 }
                 .tint(Tone.green)
+                Toggle(isOn: Binding(get: { o.showPlanned }, set: { on in store.edit { $0.opts.plannedStrip = on } })) {
+                    SettingLabel(icon: "tray.full.fill", color: "teal", title: "홈의 업로드 후보 줄")
+                }
+                .tint(Tone.green)
             }
 
             Section("사진") {

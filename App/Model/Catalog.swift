@@ -121,6 +121,10 @@ struct Opts: Codable, Hashable {
     var accent = "blue"
     var accentHex = ""
     var friday = true
+    /// 홈의 "업로드 후보 n장" 줄. nil = 켬. 옛 기록 파일에 없는 키라 옵셔널로 둔다.
+    var plannedStrip: Bool?
+
+    var showPlanned: Bool { plannedStrip ?? true }
 }
 
 struct Catalog: Codable, Equatable {
@@ -148,6 +152,11 @@ struct Catalog: Codable, Equatable {
     var deleted: [String] = []
     /// 키는 사진의 클라우드 ID(없으면 "local:" + 로컬 ID)
     var photos: [String: PhotoRecord] = [:]
+    /// 링크에서 받은 사진: "공급처:파일ID" → 사진 키. 같은 링크를 다시 열면 "받음"으로 보인다.
+    /// 아래 둘 다 옛 기록 파일에 없는 키라 옵셔널이다(합성 Decodable 은 키가 없으면 실패한다).
+    var imported: [String: String]?
+    /// "공급처:폴더ID" · "공급처:owner:공유자ID" → 사진사 ID. 같은 링크·같은 공유자면 사진사를 미리 채운다.
+    var linkShooters: [String: String]?
 
     /// 두 기록을 합친다. 사진은 장마다 나중에 고친 쪽, 나머지는 더 최근에 고친 기록이 이기고
     /// 한쪽에만 있는 항목은 남긴다. 지운 항목은 되살리지 않는다.
@@ -174,6 +183,8 @@ struct Catalog: Codable, Equatable {
         out.tags = (newer.tags + older.tags.filter { !newer.tags.contains($0) }).filter { !gone.contains("tags:\($0)") }
         out.dismissed = Array(Set(a.dismissed).union(b.dismissed)).sorted()
         for (cam, id) in older.rules where out.rules[cam] == nil { out.rules[cam] = id }
+        out.imported = (newer.imported ?? [:]).merging(older.imported ?? [:]) { mine, _ in mine }
+        out.linkShooters = (newer.linkShooters ?? [:]).merging(older.linkShooters ?? [:]) { mine, _ in mine }
         return out
     }
 
@@ -281,6 +292,18 @@ final class CatalogStore: ObservableObject {
         touch()
     }
 
+    /// 링크에서 받은 사진과 링크 → 사진사 짝을 기억한다
+    func remember(imported: [String: String], links: [String], shooter: String?) {
+        guard !imported.isEmpty || (shooter != nil && !links.isEmpty) else { return }
+        catalog.imported = (catalog.imported ?? [:]).merging(imported) { _, new in new }
+        if let shooter {
+            var map = catalog.linkShooters ?? [:]
+            for link in links { map[link] = shooter }
+            catalog.linkShooters = map
+        }
+        touch()
+    }
+
     func updateEvent(_ id: String, _ change: (inout EventRecord) -> Void) {
         guard let i = catalog.events.firstIndex(where: { $0.id == id }) else { return }
         change(&catalog.events[i])
@@ -384,6 +407,12 @@ final class CatalogStore: ObservableObject {
                 catalog.photos[from] = nil
             }
             changed = true
+        }
+        // 링크에서 받은 사진 기억도 같은 키로 옮긴다
+        if var imported = catalog.imported {
+            let moves = Dictionary(pairs.map { ($0.from, $0.to) }, uniquingKeysWith: { a, _ in a })
+            for (k, v) in imported { if let to = moves[v] { imported[k] = to; changed = true } }
+            catalog.imported = imported
         }
         if changed { touch() }
     }

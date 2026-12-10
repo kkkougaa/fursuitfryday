@@ -11,7 +11,11 @@ struct Suggestion: Identifiable {
         case event(eventId: String)
         /// 어느 행사에도 안 걸리는 날에 사진이 몰려 있다
         case newEvent(day: String, place: CLLocation?)
+        /// 앨범에 앞뒤로 넣은 사진이 전부 같은 행사·사진사다 (찍은 시각이 아니라 저장한 순서)
+        case near(field: NearField, valueId: String)
     }
+
+    enum NearField { case event, shooter }
 
     let id: String
     let kind: Kind
@@ -21,12 +25,16 @@ struct Suggestion: Identifiable {
     let assets: [PHAsset]
 
     var isMake: Bool { if case .newEvent = kind { return true } else { return false } }
+    var isNear: Bool { if case .near = kind { return true } else { return false } }
 
     /// "나중에"는 이번 실행 동안만 숨긴다
     @MainActor static var later: Set<String> = []
     private static let minCluster = 5
     /// 같은 날이라도 이만큼 떨어져 있으면 다른 곳으로 본다
     private static let apart: CLLocationDistance = 3000
+    /// 저장 순서 이웃: 이만큼 떨어진 곳까지만 보고, 앞뒤로 이만큼씩만 모은다
+    private static let nearReach = 6
+    private static let nearEach = 2
 
     @MainActor private static var memo: (stamp: String, list: [Suggestion]) = ("", [])
 
@@ -107,8 +115,61 @@ struct Suggestion: Identifiable {
                                       note: nil, assets: g.assets))
             }
         }
+        out += near(library: library, store: store, unknown: unknown)
         let hidden = Set(store.catalog.dismissed).union(later)
         return Array(out.filter { !hidden.contains($0.id) }.sorted { $0.assets.count > $1.assets.count }.prefix(6))
+    }
+
+    /// 저장 순서로 이웃을 본다. 사진사에게 받은 걸 한꺼번에 앨범에 넣으니, 앞뒤로 넣은 사진이
+    /// 전부 같은 행사·사진사면 빠뜨린 한두 장도 그럴 가능성이 높다. 이웃끼리 값이 갈리면 묻지 않는다.
+    @MainActor
+    private static func near(library: PhotoLibrary, store: CatalogStore, unknown: String?) -> [Suggestion] {
+        let order = library.addedOrder
+        let line = library.all.filter { order[$0.localIdentifier] != nil }
+            .sorted { order[$0.localIdentifier]! < order[$1.localIdentifier]! }
+        guard line.count > 1 else { return [] }
+        let records = line.map { store.record(library.key(for: $0)) }
+        let pos = line.map { order[$0.localIdentifier]! }
+
+        func guess(_ i: Int, _ value: (PhotoRecord) -> String?) -> String? {
+            var found: [String] = []
+            for step in [-1, 1] {
+                var j = i + step, taken = 0
+                while j >= 0, j < line.count, abs(pos[j] - pos[i]) <= nearReach, taken < nearEach {
+                    if let v = value(records[j]) {
+                        found.append(v)
+                        taken += 1
+                    }
+                    j += step
+                }
+            }
+            guard found.count >= 2, let first = found.first, found.allSatisfy({ $0 == first }) else { return nil }
+            return first
+        }
+
+        var byEvent: [String: [PHAsset]] = [:]
+        var byShooter: [String: [PHAsset]] = [:]
+        for i in line.indices {
+            if records[i].event == nil, let e = guess(i, { $0.event }), store.event(e) != nil {
+                byEvent[e, default: []].append(line[i])
+            }
+            if records[i].shooter == nil, let s = guess(i, { $0.shooter == unknown ? nil : $0.shooter }), store.shooter(s) != nil {
+                byShooter[s, default: []].append(line[i])
+            }
+        }
+        var out: [Suggestion] = []
+        for (id, assets) in byEvent {
+            guard let e = store.event(id) else { continue }
+            out.append(Suggestion(id: "near:event→\(id)", kind: .near(field: .event, valueId: id),
+                                  why: "앞뒤로 저장한 사진이 전부 \(e.name)", question: "\(e.name) 사진인가요?", note: nil, assets: assets))
+        }
+        for (id, assets) in byShooter {
+            guard let sh = store.shooter(id) else { continue }
+            out.append(Suggestion(id: "near:shooter→\(id)", kind: .near(field: .shooter, valueId: id),
+                                  why: "앞뒤로 저장한 사진이 전부 \(sh.name) 사진사", question: "\(sh.name) 사진사가 찍은 사진인가요?",
+                                  note: nil, assets: assets))
+        }
+        return out
     }
 
     /// 사용자가 "앞으로"를 켠 카메라는 묻지 않고 채운다. 이미 사진사가 있는 사진은 건드리지 않는다.
@@ -204,7 +265,7 @@ struct HomeView: View {
                     strip("행사·사진사를 정할 사진 \(unfiled)장", "정리하기", strong: true,
                           to: .photos(PhotoFilter(unset: true, selecting: true)))
                 }
-                if planned > 0 {
+                if planned > 0 && store.catalog.opts.showPlanned {
                     strip("업로드 후보 \(planned)장", "보기", strong: false, to: .photos(PhotoFilter(planned: true)))
                 }
 
@@ -345,7 +406,7 @@ struct HomeView: View {
             }
             HStack(spacing: 10) {
                 Button(s.isMake ? "나중에" : "아니요") {
-                    if s.isMake {
+                    if s.isMake || s.isNear {
                         Suggestion.later.insert(s.id)
                         laterTick += 1
                     } else {
@@ -377,10 +438,17 @@ struct HomeView: View {
         case .event(let eventId):
             keys = keys.filter { store.record($0).event == nil }
             store.update(keys) { $0.event = eventId }
+        case .near(.event, let eventId):
+            keys = keys.filter { store.record($0).event == nil }
+            store.update(keys) { $0.event = eventId }
+        case .near(.shooter, let shooterId):
+            keys = keys.filter { store.record($0).shooter == nil }
+            store.update(keys) { $0.shooter = shooterId }
         case .newEvent:
             return
         }
-        store.edit { $0.dismissed.append(s.id) }
+        // 이웃 제안은 묶음이 계속 바뀐다 — 거절 기록을 남기면 그 행사·사진사 제안이 영영 안 뜬다
+        if !s.isNear { store.edit { $0.dismissed.append(s.id) } }
         let out = s.assets.count - chosen.count
         toast(out > 0 ? "\(keys.count)장 적용 · \(out)장 제외" : "\(keys.count)장에 적용했어요")
     }
