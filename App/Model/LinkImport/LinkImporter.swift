@@ -181,7 +181,8 @@ final class LinkImporter: ObservableObject {
         do {
             _ = try library.requireAlbum()
         } catch {
-            phase = .failed((error as? PhotoLibrary.AlbumError)?.text ?? "앨범을 열지 못했어요")
+            // 고른 것은 그대로 두고 알리기만 한다
+            toast((error as? PhotoLibrary.AlbumError)?.text ?? "앨범을 열지 못했어요")
             return
         }
         let chosen = listing.items.filter { picked.contains($0.id) }
@@ -189,7 +190,7 @@ final class LinkImporter: ObservableObject {
         if let need = pickedBytes,
            let free = try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
                .volumeAvailableCapacityForImportantUsage, free < need + 200_000_000 {
-            phase = .failed("저장 공간이 모자라요. \(Self.size(need)) 이 필요한데 \(Self.size(free)) 남았어요.")
+            toast("저장 공간이 모자라요. \(Self.size(need)) 이 필요한데 \(Self.size(free)) 남았어요.")
             return
         }
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("link-import", isDirectory: true)

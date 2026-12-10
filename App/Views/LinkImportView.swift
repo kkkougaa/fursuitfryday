@@ -35,6 +35,8 @@ struct LinkImportView: View {
                 }
             }
         }
+        // 전체 화면으로 뜨므로 바닥 화면의 알림이 가려진다 — 여기에도 붙인다
+        .modifier(ToastHost())
         .interactiveDismissDisabled(isSaving)
         .onAppear {
             if link.isEmpty, !initialLink.isEmpty {
