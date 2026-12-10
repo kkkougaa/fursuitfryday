@@ -20,6 +20,7 @@ struct PhotosView: View {
     @State private var selected: Set<String> = []
     @State private var tagging = false
     @State private var logging = false
+    @State private var linking = false
 
     init(filter: PhotoFilter, isTab: Bool = false) {
         self.isTab = isTab
@@ -159,6 +160,10 @@ struct PhotosView: View {
                     }
                     .accessibilityLabel("묶어 보기")
                 }
+                if isTab, !selecting {
+                    Button { linking = true } label: { Image(systemName: "link.badge.plus") }
+                        .accessibilityLabel("링크에서 가져오기")
+                }
                 Button(selecting ? "취소" : "선택") {
                     selecting.toggle()
                     selected = []
@@ -180,6 +185,7 @@ struct PhotosView: View {
         .sheet(isPresented: $tagging) {
             TagApplySheet(keys: selectedKeys).presentationDetents([.medium])
         }
+        .fullScreenCover(isPresented: $linking) { LinkImportView() }
         .sheet(isPresented: $logging) {
             UsageSheet(keys: selectedKeys) {
                 selected = []

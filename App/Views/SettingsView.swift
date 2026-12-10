@@ -39,6 +39,7 @@ struct SettingsView: View {
     @State private var busy: String?
     @State private var fraction: Double?
     @State private var report: String?
+    @State private var linking = false
     @State private var incoming: Catalog?
 
     var body: some View {
@@ -65,6 +66,7 @@ struct SettingsView: View {
                     pickingPhotos = true
                     importing = true
                 }
+                button("link.badge.plus", "purple", "링크에서 사진 가져오기", nil) { linking = true }
             }
 
             Section("사람과 퍼슈트") {
@@ -140,6 +142,7 @@ struct SettingsView: View {
         .sheet(isPresented: $theming) { ThemeSheet().presentationDetents([.medium, .large]) }
         .sheet(isPresented: $naming) { HomeNameSheet().presentationDetents([.medium]) }
         .sheet(isPresented: $choosingAlbum) { SetupView(firstRun: false) }
+        .fullScreenCover(isPresented: $linking) { LinkImportView() }
         // 키는 이 기기에만 둔다 — 기록 파일에는 넣지 않는다
         .namePrompt("unavatar 키", placeholder: "퍼블리셔블 키", action: "저장", isPresented: $keying) { key in
             UserDefaults.standard.set(key, forKey: "fff.unavatar.pk")
