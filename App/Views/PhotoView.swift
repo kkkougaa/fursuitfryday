@@ -130,6 +130,7 @@ struct PhotoView: View {
                         .font(.system(size: 20, weight: .medium))
                         .foregroundStyle(r.isPlanned ? Tone.amber : Tone.g700)
                         .frame(width: 56, height: 56)
+                        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .liquidGlassRect(cornerRadius: 18)
                 }
                 .buttonStyle(.plain)

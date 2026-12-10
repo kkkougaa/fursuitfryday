@@ -72,6 +72,8 @@ struct GlassPrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(Tone.onBlue)
             .frame(maxWidth: .infinity)
             .frame(height: 56)
+            // 글래스는 누르는 자리로 치지 않는다 — 모양을 따로 정하지 않으면 글자 위만 눌린다
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .liquidGlassRect(cornerRadius: 18, tint: Tone.blue)
             .opacity(configuration.isPressed ? 0.8 : 1)
     }
