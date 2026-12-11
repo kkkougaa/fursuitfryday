@@ -70,16 +70,16 @@ struct MainTabs: View {
         let home = o.homeTab.isEmpty ? (o.homeTitle.isEmpty ? "모아보기" : o.homeTitle) : o.homeTab
         TabView {
             NavigationStack { HomeView().routes() }
-                .tabBarHaze()
+                .tabChrome()
                 .tabItem { Label(home, systemImage: "square.grid.2x2") }
             NavigationStack { PhotosView(filter: PhotoFilter(), isTab: true).routes() }
-                .tabBarHaze()
+                .tabChrome()
                 .tabItem { Label("사진", systemImage: "photo") }
             NavigationStack { ScheduleView().routes() }
-                .tabBarHaze()
+                .tabChrome()
                 .tabItem { Label("일정", systemImage: "calendar") }
             NavigationStack { ProfileView().routes() }
-                .tabBarHaze()
+                .tabChrome()
                 .tabItem { Label("프로필", systemImage: "person") }
         }
         .modifier(AddButton())
