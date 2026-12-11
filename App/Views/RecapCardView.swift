@@ -67,16 +67,6 @@ struct RecapCardView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("아래 숫자").font(.system(size: 13, weight: .bold)).foregroundStyle(Tone.g700)
-                    HStack(spacing: 8) {
-                        statChip("events", "다녀온 행사")
-                        statChip("photos", "받은 사진")
-                        statChip("posted", "올린 사진")
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
                 HStack(spacing: 8) {
                     Button("사진으로 저장") { save(card) }.buttonStyle(FillButtonStyle()).disabled(busy || loading)
                     Button("공유하기") { share(card) }.buttonStyle(PrimaryButtonStyle()).disabled(busy || loading)
@@ -100,17 +90,6 @@ struct RecapCardView: View {
                 toast("\(name) 글꼴을 넣었어요")
             } catch {
                 toast("글꼴 파일을 읽지 못했어요 (.ttf · .otf)")
-            }
-        }
-    }
-
-    private func statChip(_ key: String, _ title: String) -> some View {
-        let hidden = (recap.hiddenStats ?? []).contains(key)
-        return Chip(title: title, on: !hidden) {
-            store.updateRecap(year) { r in
-                var set = Set(r.hiddenStats ?? [])
-                if set.contains(key) { set.remove(key) } else { set.insert(key) }
-                r.hiddenStats = set.isEmpty ? nil : Array(set).sorted()
             }
         }
     }
@@ -228,7 +207,7 @@ struct RecapCard: View {
                     .padding(24)
                 }
             }
-            .frame(width: 936, height: 404)
+            .frame(width: 936, height: 620)
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
 
             HStack(alignment: .bottom) {
@@ -245,21 +224,6 @@ struct RecapCard: View {
                 ForEach(slots) { s in tile(s) }
             }
 
-            Spacer(minLength: 0)
-
-            let shown = [("events", stats.events, "다녀온 행사"), ("photos", stats.photos, "받은 사진"), ("posted", stats.posted, "올린 사진")]
-                .filter { !hiddenStats.contains($0.0) }
-            if !shown.isEmpty {
-                VStack(spacing: 0) {
-                    Rectangle().fill(rule).frame(height: 1)
-                    HStack(alignment: .top, spacing: 0) {
-                        ForEach(shown, id: \.0) { item in
-                            number(item.1, item.2).frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .padding(.top, 28)
-                }
-            }
         }
         .padding(.top, 68)
         .padding(.horizontal, 72)
