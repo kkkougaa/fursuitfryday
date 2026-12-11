@@ -35,7 +35,11 @@ struct EventRecord: Codable, Hashable, Identifiable {
     var prep: [PrepItem] = []
     var packed: [String] = []
     var suits: [String] = []
+    /// 클로즈드(비공개) 행사 — 이름·대표 사진을 스크린샷·화면 녹화에서 가린다
+    var closed: Bool?
     var updatedAt = Date.nowSec
+
+    var isClosed: Bool { closed ?? false }
 
     init(name: String) { self.name = name }
 
@@ -54,6 +58,7 @@ struct EventRecord: Codable, Hashable, Identifiable {
         prep = try c.decodeIfPresent([PrepItem].self, forKey: .prep) ?? []
         packed = try c.decodeIfPresent([String].self, forKey: .packed) ?? []
         suits = try c.decodeIfPresent([String].self, forKey: .suits) ?? []
+        closed = try c.decodeIfPresent(Bool.self, forKey: .closed)
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? .distantPast
     }
 }

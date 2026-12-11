@@ -214,7 +214,7 @@ struct PhotoView: View {
                 Button("지정 해제", systemImage: "xmark", role: .destructive) { store.update([key]) { $0.event = nil } }
             }
         } label: {
-            ListRow("행사", value: event?.name ?? "행사 지정하기", tint: event == nil ? Tone.amberText : nil)
+            ListRow("행사", value: event?.name ?? "행사 지정하기", tint: event == nil ? Tone.amberText : nil, secret: event?.isClosed ?? false)
         }
     }
 

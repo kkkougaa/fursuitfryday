@@ -49,11 +49,12 @@ struct DdayCard: View {
                 HStack(spacing: 12) {
                     NavigationLink(value: Route.event(e.id)) {
                         HStack(spacing: 12) {
-                            if let logo = e.logo { Avatar(data: logo, name: e.name, size: 40, round: false) }
+                            if let logo = e.logo { Avatar(data: logo, name: e.name, size: 40, round: false).hiddenInScreenshots(e.isClosed) }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(e.isLive ? "● 행사 진행 중" : (e.going ? "다음 행사" : "참가 미정"))
                                     .font(.system(size: 13, weight: .bold)).foregroundStyle(tone.text)
                                 Text(e.name).font(.system(size: 18, weight: .bold)).foregroundStyle(Tone.g900).lineLimit(1)
+                                    .hiddenInScreenshots(e.isClosed)
                                 Text([e.range, e.place, e.prep.isEmpty ? nil : "사전 준비 \(e.prepDone)/\(e.prep.count)"]
                                     .compactMap { $0 }.joined(separator: " · "))
                                     .font(.system(size: 13)).foregroundStyle(Tone.g700).lineLimit(2)
@@ -181,16 +182,20 @@ struct ScheduleView: View {
         let tone = ddayTone(e)
         return NavigationLink(value: Route.event(e.id)) {
             HStack(spacing: 14) {
-                if let logo = e.logo {
-                    Avatar(data: logo, name: e.name, size: 56, round: false)
-                } else if let cover = photos.first {
-                    Thumb(asset: cover, side: 56).frame(width: 56, height: 56)
-                        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                } else {
-                    Avatar(data: nil, name: e.name, size: 56, round: false)
+                Group {
+                    if let logo = e.logo {
+                        Avatar(data: logo, name: e.name, size: 56, round: false)
+                    } else if let cover = photos.first {
+                        Thumb(asset: cover, side: 56).frame(width: 56, height: 56)
+                            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    } else {
+                        Avatar(data: nil, name: e.name, size: 56, round: false)
+                    }
                 }
+                .hiddenInScreenshots(e.isClosed)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(e.name).font(.system(size: 16, weight: .bold)).foregroundStyle(Tone.g900).lineLimit(1)
+                        .hiddenInScreenshots(e.isClosed)
                     Text([e.range, e.place, photos.isEmpty ? nil : "사진 \(photos.count)장"].compactMap { $0 }.joined(separator: " · "))
                         .font(.system(size: 13)).foregroundStyle(Tone.g600).lineLimit(1)
                     HStack(spacing: 6) {
@@ -320,9 +325,10 @@ struct EventDetailView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 14) {
-                    Avatar(data: e.logo, name: e.name, size: 64, round: false)
+                    Avatar(data: e.logo, name: e.name, size: 64, round: false).hiddenInScreenshots(e.isClosed)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(e.name).font(.system(size: 22, weight: .bold)).foregroundStyle(Tone.g900)
+                            .hiddenInScreenshots(e.isClosed)
                         Text([e.range, e.place].compactMap { $0 }.joined(separator: " · ")).font(.system(size: 14)).foregroundStyle(Tone.g600)
                         Text([e.dday.big, e.dday.sub].compactMap { $0 }.joined(separator: " · "))
                             .font(.system(size: 14, weight: .bold)).foregroundStyle(tone.text)
@@ -611,6 +617,7 @@ struct EventSheet: View {
     @State private var place = ""
     @State private var note = ""
     @State private var going = true
+    @State private var closed = false
 
     var body: some View {
         SheetBody(title: editing == nil ? "일정 추가" : "일정 편집") {
@@ -623,6 +630,14 @@ struct EventSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("참가").font(.system(size: 13, weight: .medium)).foregroundStyle(Tone.g700)
                 Segmented(items: [SegItem(value: true, title: "확정"), SegItem(value: false, title: "미정")], selection: $going)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle(isOn: $closed) {
+                    Label("클로즈드 행사", systemImage: "lock.fill").font(.system(size: 15, weight: .bold))
+                }
+                .tint(Tone.blue)
+                Text("켜면 이 행사 이름과 대표 사진이 스크린샷·화면 녹화에 안 찍혀요. 화면에서는 그대로 보여요.")
+                    .font(.system(size: 12)).foregroundStyle(Tone.g600)
             }
             Button(editing == nil ? "추가" : "저장") { save() }
                 .buttonStyle(PrimaryButtonStyle())
@@ -637,6 +652,7 @@ struct EventSheet: View {
             place = e.place ?? ""
             note = e.note ?? ""
             going = e.going
+            closed = e.isClosed
         }
     }
 
@@ -651,6 +667,7 @@ struct EventSheet: View {
             e.place = place.trimmingCharacters(in: .whitespaces).isEmpty ? nil : String(place.prefix(40))
             e.note = note.trimmingCharacters(in: .whitespaces).isEmpty ? nil : String(note.prefix(80))
             e.going = going
+            e.closed = closed ? true : nil
             // 기간이 바뀌어 밖으로 나간 약속은 시작일로 옮긴다
             for i in e.sub.indices {
                 if let day = e.sub[i].day, let start = date, day < start || day > (end ?? start) { e.sub[i].day = start }

@@ -108,6 +108,7 @@ struct PhotosView: View {
                     if let title = section.title {
                         HStack(alignment: .firstTextBaseline) {
                             Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(Tone.g900)
+                                .hiddenInScreenshots(group == "event" && filter.event == nil && (store.event(section.id)?.isClosed ?? false))
                             Spacer()
                             Text("\(section.assets.count)장").font(.system(size: 13)).foregroundStyle(Tone.g600)
                         }

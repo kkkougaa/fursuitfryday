@@ -230,6 +230,8 @@ struct HomeView: View {
     @State private var suitReview: SuitGroup?
     @State private var suitTick = 0
     @State private var editingShooter: String?
+    /// 행사·사진사·퍼슈트 목록을 바둑판으로
+    @AppStorage("fff.home.grid") private var gridMode = false
 
     private func record(_ a: PHAsset) -> PhotoRecord { store.record(library.key(for: a)) }
 
@@ -270,20 +272,33 @@ struct HomeView: View {
                     strip("업로드 후보 \(planned)장", "보기", strong: false, to: .photos(PhotoFilter(planned: true)))
                 }
 
-                Segmented(items: [SegItem(value: Axis.event, title: "행사별"),
-                                  SegItem(value: Axis.shooter, title: "사진사별"),
-                                  SegItem(value: Axis.person, title: "퍼슈트별")],
-                          selection: $axis)
-                    .padding(.top, 4)
-
-                VStack(spacing: 0) {
-                    switch axis {
-                    case .event: eventRows(records)
-                    case .shooter: shooterRows(records)
-                    case .person: personRows(records)
+                HStack(spacing: 8) {
+                    Segmented(items: [SegItem(value: Axis.event, title: "행사별"),
+                                      SegItem(value: Axis.shooter, title: "사진사별"),
+                                      SegItem(value: Axis.person, title: "퍼슈트별")],
+                              selection: $axis)
+                    Button {
+                        withAnimation(.snappy) { gridMode.toggle() }
+                    } label: {
+                        Image(systemName: gridMode ? "list.bullet" : "square.grid.3x3.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(Tone.g700)
+                            .frame(width: 44, height: 40)
+                            .background(Tone.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(gridMode ? "목록으로 보기" : "바둑판으로 보기")
                 }
-                .padding(.horizontal, -8)
+                .padding(.top, 4)
+
+                if gridMode {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3), spacing: 14) {
+                        axisRows(records)
+                    }
+                } else {
+                    VStack(spacing: 0) { axisRows(records) }
+                        .padding(.horizontal, -8)
+                }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
@@ -531,6 +546,18 @@ struct HomeView: View {
     // MARK: 목록
 
     @ViewBuilder
+    private func axisRows(_ records: [PhotoRecord]) -> some View {
+        switch axis {
+        case .event: eventRows(records)
+        case .shooter: shooterRows(records)
+        case .person: personRows(records)
+        }
+    }
+
+    /// 바둑판 한 칸의 그림 크기 — 화면 너비에서 여백(20×2)과 칸 사이(12×2)를 빼고 셋으로
+    private var tileSide: CGFloat { min(140, floor((UIScreen.main.bounds.width - 40 - 24) / 3)) }
+
+    @ViewBuilder
     private func eventRows(_ records: [PhotoRecord]) -> some View {
         let events = store.catalog.events.sorted { ($0.date ?? "") > ($1.date ?? "") }
         // 행사마다 장수와 대표 사진을 한 번만 훑어 모은다
@@ -541,14 +568,14 @@ struct HomeView: View {
             let mine = grouped[e.id] ?? []
             NavigationLink(value: Route.photos(PhotoFilter(event: e.id))) {
                 groupRow(e.name, [e.date.map(Day.dotted) ?? "날짜 미정", "\(mine.count)장"].joined(separator: " · "),
-                         used: mine.filter { $0.1.isUsed }.count) {
+                         used: mine.filter { $0.1.isUsed }.count, closed: e.isClosed) { side in
                     if let logo = e.logo {
-                        Avatar(data: logo, name: e.name, size: 60, round: false)
+                        Avatar(data: logo, name: e.name, size: side, round: false)
                     } else if let cover = mine.first?.0 {
-                        Thumb(asset: cover, side: 60).frame(width: 60, height: 60)
+                        Thumb(asset: cover, side: side).frame(width: side, height: side)
                             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     } else {
-                        Avatar(data: nil, name: e.name, size: 60, round: false)
+                        Avatar(data: nil, name: e.name, size: side, round: false)
                     }
                 }
             }
@@ -556,8 +583,8 @@ struct HomeView: View {
         }
         if let none = grouped[""] {
             NavigationLink(value: Route.photos(PhotoFilter(noEvent: true))) {
-                groupRow("행사 미지정", "\(none.count)장", used: none.filter { $0.1.isUsed }.count) {
-                    Avatar(data: nil, name: "?", size: 60, round: false)
+                groupRow("행사 미지정", "\(none.count)장", used: none.filter { $0.1.isUsed }.count) { side in
+                    Avatar(data: nil, name: "?", size: side, round: false)
                 }
             }
             .buttonStyle(.plain)
@@ -574,8 +601,8 @@ struct HomeView: View {
             let mine = counts[s.id] ?? []
             NavigationLink(value: Route.photos(PhotoFilter(shooter: s.id))) {
                 groupRow(s.name, [s.unknown ? nil : (s.x.map { "@\($0)" } ?? "X 아이디 없음"), "\(mine.count)장"].compactMap { $0 }.joined(separator: " · "),
-                         used: mine.filter(\.isUsed).count) {
-                    Avatar(data: s.avatar, name: s.name, size: 60)
+                         used: mine.filter(\.isUsed).count) { side in
+                    Avatar(data: s.avatar, name: s.name, size: side)
                 }
             }
             .buttonStyle(.plain)
@@ -583,7 +610,7 @@ struct HomeView: View {
         }
         if !none.isEmpty {
             NavigationLink(value: Route.photos(PhotoFilter(noShooter: true))) {
-                groupRow("사진사 미지정", "\(none.count)장", used: none.filter(\.isUsed).count) { Avatar(data: nil, name: "?", size: 60) }
+                groupRow("사진사 미지정", "\(none.count)장", used: none.filter(\.isUsed).count) { side in Avatar(data: nil, name: "?", size: side) }
             }
             .buttonStyle(.plain)
         }
@@ -599,19 +626,60 @@ struct HomeView: View {
             let mine = row.records
             NavigationLink(value: Route.photos(PhotoFilter(person: p.id))) {
                 groupRow(p.name, [p.role ?? p.x.map { "@\($0)" }, "\(mine.count)장"].compactMap { $0 }.joined(separator: " · "),
-                         used: mine.filter(\.isUsed).count) {
-                    Avatar(data: p.avatar, name: p.name, size: 60)
+                         used: mine.filter(\.isUsed).count) { side in
+                    Avatar(data: p.avatar, name: p.name, size: side)
                 }
             }
             .buttonStyle(.plain)
         }
     }
 
-    private func groupRow<L: View>(_ title: String, _ meta: String, used: Int, @ViewBuilder lead: () -> L) -> some View {
+    @ViewBuilder
+    private func groupRow<L: View>(_ title: String, _ meta: String, used: Int, closed: Bool = false,
+                                   @ViewBuilder lead: (CGFloat) -> L) -> some View {
+        if gridMode {
+            let side = tileSide
+            VStack(spacing: 6) {
+                lead(side)
+                    .frame(width: side, height: side)
+                    .hiddenInScreenshots(closed)
+                    .overlay(alignment: .topTrailing) {
+                        if used > 0 {
+                            Text("사용 \(used)")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(Tone.greenText)
+                                .padding(.horizontal, 7)
+                                .frame(height: 22)
+                                .background(Tone.greenFill, in: Capsule())
+                                .padding(5)
+                        }
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        if closed {
+                            Image(systemName: "lock.fill").font(.system(size: 11, weight: .bold)).foregroundStyle(.white)
+                                .padding(6).background(.black.opacity(0.45), in: Circle()).padding(5)
+                        }
+                    }
+                Text(title).font(.system(size: 14, weight: .bold)).foregroundStyle(Tone.g900).lineLimit(1)
+                    .hiddenInScreenshots(closed)
+                Text(meta).font(.system(size: 11)).foregroundStyle(Tone.g600).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+        } else {
+            groupLine(title, meta, used: used, closed: closed, lead: lead(60))
+        }
+    }
+
+    private func groupLine<L: View>(_ title: String, _ meta: String, used: Int, closed: Bool, lead: L) -> some View {
         HStack(spacing: 14) {
-            lead()
+            lead.hiddenInScreenshots(closed)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.system(size: 17, weight: .bold)).foregroundStyle(Tone.g900).lineLimit(1)
+                HStack(spacing: 4) {
+                    if closed { Image(systemName: "lock.fill").font(.system(size: 12, weight: .bold)).foregroundStyle(Tone.g600) }
+                    Text(title).font(.system(size: 17, weight: .bold)).foregroundStyle(Tone.g900).lineLimit(1)
+                        .hiddenInScreenshots(closed)
+                }
                 Text(meta).font(.system(size: 13)).foregroundStyle(Tone.g600).lineLimit(1)
             }
             Spacer(minLength: 8)

@@ -56,6 +56,8 @@ struct ListRow<Lead: View>: View {
     var value: String?
     var chevron = true
     var tint: Color?
+    /// 값(오른쪽 글자)을 스크린샷에서 가린다 — 클로즈드 행사 이름
+    var secret = false
     @ViewBuilder var lead: () -> Lead
 
     var body: some View {
@@ -68,7 +70,7 @@ struct ListRow<Lead: View>: View {
                 }
             }
             Spacer(minLength: 8)
-            if let value { Text(value).font(.system(size: 14)).foregroundStyle(Tone.g600) }
+            if let value { Text(value).font(.system(size: 14)).foregroundStyle(Tone.g600).hiddenInScreenshots(secret) }
             if chevron {
                 Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(Tone.g400)
             }
@@ -80,8 +82,8 @@ struct ListRow<Lead: View>: View {
 }
 
 extension ListRow where Lead == EmptyView {
-    init(_ title: String, sub: String? = nil, value: String? = nil, chevron: Bool = true, tint: Color? = nil) {
-        self.init(title: title, sub: sub, value: value, chevron: chevron, tint: tint) { EmptyView() }
+    init(_ title: String, sub: String? = nil, value: String? = nil, chevron: Bool = true, tint: Color? = nil, secret: Bool = false) {
+        self.init(title: title, sub: sub, value: value, chevron: chevron, tint: tint, secret: secret) { EmptyView() }
     }
 }
 
@@ -542,4 +544,82 @@ extension View {
     func shooterMenu(_ shooter: Shooter?, editing: Binding<String?>) -> some View {
         modifier(ShooterContextMenu(shooter: shooter, editing: editing))
     }
+}
+
+// MARK: 스크린샷에서 가리기
+
+/// 안에 든 화면을 스크린샷·화면 녹화·화면 미러링에서 빼는 상자.
+/// 비밀번호 칸(isSecureTextEntry)이 쓰는 보호 층 안에 SwiftUI 화면을 넣는다 — 화면에는 그대로 보이고, 찍힌 결과에서는 비어 있다.
+/// 보호 층을 못 찾는 iOS 에서는 그냥 보인다(가리지 못할 뿐 깨지지는 않는다).
+struct ScreenshotProof<Content: View>: UIViewRepresentable {
+    let content: Content
+
+    final class Box {
+        var host: UIHostingController<Content>?
+    }
+
+    func makeCoordinator() -> Box { Box() }
+
+    func makeUIView(context: Context) -> UIView {
+        let host = UIHostingController(rootView: content)
+        host.view.backgroundColor = .clear
+        host.sizingOptions = [.intrinsicContentSize]
+        context.coordinator.host = host
+
+        let field = UITextField()
+        field.isSecureTextEntry = true
+        let layer = field.subviews.first { String(describing: type(of: $0)).contains("CanvasView") } ?? field.subviews.first
+        let container: UIView
+        if let layer {
+            layer.removeFromSuperview()
+            layer.subviews.forEach { $0.removeFromSuperview() }
+            container = layer
+        } else {
+            container = UIView()
+        }
+        container.backgroundColor = .clear
+        container.isUserInteractionEnabled = false
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(host.view)
+        NSLayoutConstraint.activate([
+            host.view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            host.view.topAnchor.constraint(equalTo: container.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        return container
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.host?.rootView = content
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
+        guard let host = context.coordinator.host else { return nil }
+        let w = proposal.width ?? .infinity
+        let h = proposal.height ?? .infinity
+        let fit = host.sizeThatFits(in: CGSize(width: w, height: h))
+        return CGSize(width: proposal.width.map { min($0, fit.width) } ?? fit.width,
+                      height: proposal.height.map { min($0, fit.height) } ?? fit.height)
+    }
+}
+
+/// on 이면 이 화면을 스크린샷에서 가린다. 안쪽 화면이 쓰는 앱 공용 객체를 그대로 넘겨준다.
+struct ScreenshotHidden: ViewModifier {
+    let on: Bool
+    @EnvironmentObject private var library: PhotoLibrary
+    @EnvironmentObject private var store: CatalogStore
+
+    func body(content: Content) -> some View {
+        if on {
+            ScreenshotProof(content: content.environmentObject(library).environmentObject(store))
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    /// 클로즈드 행사 이름·사진처럼 찍히면 안 되는 것
+    func hiddenInScreenshots(_ on: Bool = true) -> some View { modifier(ScreenshotHidden(on: on)) }
 }
