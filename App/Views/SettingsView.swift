@@ -33,6 +33,7 @@ struct SettingsView: View {
     @State private var naming = false
     @State private var choosingAlbum = false
     @State private var keying = false
+    @State private var guiding = false
     @State private var importing = false
     /// 파일 고르기는 한 화면에 하나만 붙일 수 있어서, 무엇을 고르는지를 따로 둔다
     @State private var pickingPhotos = false
@@ -102,6 +103,10 @@ struct SettingsView: View {
             }
 
             Section {
+                button("sparkles", "blue", "처음 안내 다시 보기", nil) { guiding = true }
+            }
+
+            Section {
                 button("key.fill", "gray", "unavatar 키", (UserDefaults.standard.string(forKey: "fff.unavatar.pk") ?? "").isEmpty ? "없음" : "저장됨") {
                     keying = true
                 }
@@ -146,6 +151,7 @@ struct SettingsView: View {
         .sheet(isPresented: $naming) { HomeNameSheet().presentationDetents([.medium]) }
         .sheet(isPresented: $choosingAlbum) { SetupView(firstRun: false) }
         .fullScreenCover(isPresented: $linking) { LinkImportView() }
+        .fullScreenCover(isPresented: $guiding) { OnboardingView { guiding = false } }
         .fullScreenCover(isPresented: $findingPosted) { PostedFinderView() }
         // 키는 이 기기에만 둔다 — 기록 파일에는 넣지 않는다
         .namePrompt("unavatar 키", placeholder: "퍼블리셔블 키", action: "저장", isPresented: $keying) { key in

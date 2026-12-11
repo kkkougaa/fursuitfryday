@@ -38,10 +38,14 @@ struct FursuitFrydayApp: App {
 
 struct RootView: View {
     @EnvironmentObject private var library: PhotoLibrary
+    /// 처음 안내를 다 봤거나 건너뛰었는지. 이미 앨범을 고른 사람에게는 띄우지 않는다.
+    @AppStorage("fff.onboarded") private var onboarded = false
 
     var body: some View {
         if library.isReady {
             MainTabs()
+        } else if !onboarded {
+            OnboardingView { onboarded = true }
         } else {
             SetupView(firstRun: true)
         }
