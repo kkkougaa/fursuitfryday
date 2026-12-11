@@ -436,33 +436,141 @@ struct ShooterPrompt: ViewModifier {
     var suggested: String?
     let done: (String) -> Void
 
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: $isPresented) {
+            NewShooterSheet(suggested: suggested, done: done)
+                .presentationDetents([.medium, .large])
+        }
+    }
+}
+
+/// 새 사진사 만들기. 아이디를 넣고 조회하면 프로필 사진이 오른쪽 위에 뜬다.
+struct NewShooterSheet: View {
+    var suggested: String?
+    let done: (String) -> Void
+
     @EnvironmentObject private var store: CatalogStore
+    @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var x = ""
+    @State private var found: XLookupField.Found?
 
-    func body(content: Content) -> some View {
-        content
-            .alert("새 사진사", isPresented: $isPresented) {
-                TextField("이름", text: $name)
-                TextField("X 아이디 (선택)", text: $x)
+    var body: some View {
+        SheetBody(title: "새 사진사", lead: "X 아이디는 비워 둬도 돼요.") {
+            Field(label: "이름", text: $name)
+            XLookupField(text: $x, found: $found)
+            Button("만들기") {
+                let handle = normX(x)
+                if let id = store.createShooter(name: name, x: x) {
+                    if let found, let handle, found.handle == handle {
+                        store.edit { c in
+                            if let i = c.shooters.firstIndex(where: { $0.id == id }) { c.shooters[i].avatar = found.data }
+                        }
+                    }
+                    done(id)
+                }
+                dismiss()
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty && x.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+        .overlay(alignment: .topTrailing) { XLookupField.Corner(found: found, name: name) }
+        .onAppear { if name.isEmpty, let suggested { name = suggested } }
+    }
+}
+
+/// X 아이디 칸. 맨 오른쪽 "조회"를 누르면 프로필 사진을 받아 와 보여 준다.
+struct XLookupField: View {
+    struct Found: Equatable {
+        let handle: String
+        let data: Data
+    }
+
+    var label = "X 아이디 (선택)"
+    @Binding var text: String
+    @Binding var found: Found?
+
+    @State private var busy = false
+    @State private var note: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.system(size: 13, weight: .medium)).foregroundStyle(Tone.g700)
+            HStack(spacing: 8) {
+                TextField("@handle 또는 x.com/handle", text: $text)
+                    .font(.system(size: 16))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                Button("만들기") {
-                    if let id = store.createShooter(name: name, x: x) { done(id) }
-                    name = ""; x = ""
+                    .submitLabel(.search)
+                    .onSubmit(look)
+                Button(action: look) {
+                    Group {
+                        if busy { ProgressView().controlSize(.small) } else { Text("조회") }
+                    }
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Tone.blueText)
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: 52, minHeight: 32)
+                    .background(Tone.blueFill, in: Capsule())
                 }
-                Button("취소", role: .cancel) { name = ""; x = "" }
-            } message: {
-                Text("X 아이디는 비워 둬도 돼요. 쓰면 프로필 사진도 받아 와요.")
+                .buttonStyle(.plain)
+                .disabled(busy || text.trimmingCharacters(in: .whitespaces).isEmpty)
+                .opacity(text.trimmingCharacters(in: .whitespaces).isEmpty ? 0.4 : 1)
             }
-            .onChange(of: isPresented) { _, shown in
-                if shown, name.isEmpty, let suggested { name = suggested }
+            .padding(.leading, 14)
+            .padding(.trailing, 8)
+            .frame(minHeight: 50)
+            .background(Tone.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            if let note {
+                Text(note).font(.system(size: 13)).foregroundStyle(Tone.red)
+            } else if let found, normX(text) == found.handle {
+                Text("✓ @\(found.handle) 프로필을 찾았어요").font(.system(size: 13)).foregroundStyle(Tone.greenText)
             }
+        }
+        .onChange(of: text) { _, _ in note = nil }
+    }
+
+    private func look() {
+        guard let handle = normX(text) else {
+            note = "X 아이디 형식이 아니에요 (영문·숫자·밑줄 15자)"
+            return
+        }
+        busy = true
+        note = nil
+        Task {
+            do {
+                let data = try await Avatars.fetch(x: handle, force: true)
+                found = Found(handle: handle, data: data)
+            } catch {
+                found = nil
+                note = (error as? Avatars.Failure)?.text ?? "프로필 사진을 받아오지 못했어요"
+            }
+            busy = false
+        }
+    }
+
+    /// 시트 오른쪽 위에 띄우는 프로필 사진
+    struct Corner: View {
+        let found: Found?
+        var current: Data? = nil
+        let name: String
+
+        var body: some View {
+            if let data = found?.data ?? current {
+                Avatar(data: data, name: name, size: 64)
+                    .overlay(Circle().stroke(Tone.bg, lineWidth: 3))
+                    .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                    .padding(.top, 22)
+                    .padding(.trailing, 20)
+                    .transition(.scale.combined(with: .opacity))
+                    .animation(.spring(duration: 0.35), value: found)
+            }
+        }
     }
 }
 
 extension View {
-    /// 새 사진사 알림창. 만들어진(또는 같은 이름으로 이미 있던) 사진사 ID 를 돌려준다.
+    /// 새 사진사 입력 시트. 만들어진(또는 같은 이름으로 이미 있던) 사진사 ID 를 돌려준다.
     func shooterPrompt(isPresented: Binding<Bool>, suggested: String? = nil, done: @escaping (String) -> Void) -> some View {
         modifier(ShooterPrompt(isPresented: isPresented, suggested: suggested, done: done))
     }
@@ -622,4 +730,39 @@ struct ScreenshotHidden: ViewModifier {
 extension View {
     /// 클로즈드 행사 이름·사진처럼 찍히면 안 되는 것
     func hiddenInScreenshots(_ on: Bool = true) -> some View { modifier(ScreenshotHidden(on: on)) }
+}
+
+/// 메뉴(드롭다운) 줄 앞에 붙는 작은 프로필·로고 그림.
+/// 메뉴는 그림을 단색으로 칠해 버려서, 원래 색을 지키도록 미리 둥글게 잘라 둔다.
+enum MenuIcon {
+    @MainActor private static var memo: [Int: UIImage] = [:]
+
+    @MainActor @ViewBuilder
+    static func image(_ data: Data?, round: Bool = true) -> some View {
+        if let data, let img = make(data, round: round) {
+            Image(uiImage: img)
+        }
+    }
+
+    @MainActor
+    private static func make(_ data: Data, round: Bool) -> UIImage? {
+        var h = Hasher()
+        h.combine(data)
+        h.combine(round)
+        let key = h.finalize()
+        if let hit = memo[key] { return hit }
+        guard let src = UIImage(data: data) else { return nil }
+        let side: CGFloat = 30
+        let out = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+            let rect = CGRect(x: 0, y: 0, width: side, height: side)
+            (round ? UIBezierPath(ovalIn: rect) : UIBezierPath(roundedRect: rect, cornerRadius: 7)).addClip()
+            let short = min(src.size.width, src.size.height)
+            let scale = side / max(short, 1)
+            let size = CGSize(width: src.size.width * scale, height: src.size.height * scale)
+            src.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height))
+        }.withRenderingMode(.alwaysOriginal)
+        if memo.count > 300 { memo.removeAll() }
+        memo[key] = out
+        return out
+    }
 }

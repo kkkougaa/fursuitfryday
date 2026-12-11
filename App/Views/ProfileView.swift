@@ -399,7 +399,7 @@ struct SuitSheet: View {
             guard let new else { return }
             Task {
                 if let data = try? await new.loadTransferable(type: Data.self), let image = UIImage(data: data),
-                   let small = Avatars.square(image, side: 96) {
+                   let small = Avatars.square(image, side: Avatars.side) {
                     avatar = small
                     picked = true
                 } else {

@@ -39,7 +39,7 @@ struct Shooter: Codable, Hashable, Identifiable {
     var id = uid("s")
     var name: String
     var x: String?
-    /// 96px JPEG
+    /// 정사각 JPEG (예전 것은 96px, 지금은 400px)
     var avatar: Data?
     var unknown = false
     /// 이 사진사가 주는 파일의 이름 규칙. "HARU_" 처럼 앞부분, 또는 "*_haru*" 처럼 별표를 쓴 모양.

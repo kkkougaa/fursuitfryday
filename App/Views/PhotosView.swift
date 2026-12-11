@@ -210,22 +210,39 @@ struct PhotosView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 if filter.unset { Chip(title: "미분류 ✕", on: true) { filter.unset = false } }
-                Chip(title: "행사 미지정", on: filter.noEvent) { filter.noEvent.toggle() }
-                Chip(title: "사진사 미지정", on: filter.noShooter) { filter.noShooter.toggle() }
+                // 미지정·업로드 후보는 다른 화면(모아보기 등)에서 들어왔을 때만 끌 수 있게 보인다
+                if filter.noEvent { Chip(title: "행사 미지정 ✕", on: true) { filter.noEvent = false } }
+                if filter.noShooter { Chip(title: "사진사 미지정 ✕", on: true) { filter.noShooter = false } }
                 Chip(title: "미사용만", on: filter.unused) { filter.unused.toggle() }
-                Chip(title: "업로드 후보", on: filter.planned) { filter.planned.toggle() }
+                if filter.planned { Chip(title: "업로드 후보 ✕", on: true) { filter.planned = false } }
                 menuChip(store.event(filter.event)?.name ?? "행사", on: filter.event != nil) {
                     ForEach(store.catalog.events.sorted { ($0.date ?? "") > ($1.date ?? "") }) { e in
-                        Button(e.name) { filter.event = e.id }
+                        Button { filter.event = e.id } label: {
+                            Text(e.isClosed ? "🔒 \(e.name)" : e.name)
+                            if let d = e.date { Text(Day.dotted(d)) }
+                            MenuIcon.image(e.logo, round: false)
+                        }
                     }
                     if filter.event != nil { Button("필터 해제", role: .destructive) { filter.event = nil } }
                 }
                 menuChip(store.shooter(filter.shooter)?.name ?? "사진사", on: filter.shooter != nil) {
-                    ForEach(store.catalog.shooters) { s in Button(s.name) { filter.shooter = s.id } }
+                    ForEach(store.catalog.shooters) { s in
+                        Button { filter.shooter = s.id } label: {
+                            Text(s.name)
+                            if let x = s.x { Text("@" + x) }
+                            MenuIcon.image(s.avatar)
+                        }
+                    }
                     if filter.shooter != nil { Button("필터 해제", role: .destructive) { filter.shooter = nil } }
                 }
                 menuChip(store.person(filter.person)?.name ?? "퍼슈트", on: filter.person != nil) {
-                    ForEach(store.catalog.people.sorted { $0.name < $1.name }) { p in Button(p.name) { filter.person = p.id } }
+                    ForEach(store.catalog.people.sorted { $0.name < $1.name }) { p in
+                        Button { filter.person = p.id } label: {
+                            Text(p.name)
+                            if let x = p.x { Text("@" + x) }
+                            MenuIcon.image(p.avatar)
+                        }
+                    }
                     if filter.person != nil { Button("필터 해제", role: .destructive) { filter.person = nil } }
                 }
                 if let tag = filter.tag {

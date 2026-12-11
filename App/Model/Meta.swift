@@ -258,8 +258,9 @@ final class MetaStore: ObservableObject {
 }
 
 enum Avatars {
-    /// 가운데를 정사각으로 잘라 줄인 JPEG. 프로필 사진·행사 로고 공용.
-    static func square(_ image: UIImage, side: CGFloat) -> Data? {
+    /// 가운데를 정사각으로 잘라 줄인 JPEG. 프로필 사진·행사 로고 공용. 원본이 더 작으면 키우지 않는다.
+    static func square(_ image: UIImage, side wanted: CGFloat) -> Data? {
+        let side = min(wanted, min(image.size.width * image.scale, image.size.height * image.scale).rounded(.down))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let short = min(image.size.width, image.size.height)
@@ -267,7 +268,7 @@ enum Avatars {
         let scale = side / short
         let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format)
-        return renderer.jpegData(withCompressionQuality: 0.85) { _ in
+        return renderer.jpegData(withCompressionQuality: 0.9) { _ in
             image.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height))
         }
     }
@@ -288,7 +289,8 @@ enum Avatars {
     static func fetch(x: String, force: Bool = false) async throws -> Data {
         // 한 번 받은 사진은 기기에 둔다 — 같은 아이디를 다시 물어 호출 한도를 쓰지 않게. 30일이 지나면 새로 받는다.
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("avatars")
-        let file = dir.appendingPathComponent(x.lowercased() + ".jpg")
+        // 예전 96px 캐시와 섞이지 않게 이름을 바꿨다
+        let file = dir.appendingPathComponent(x.lowercased() + "-\(Int(side)).jpg")
         if !force, let made = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date,
            Date().timeIntervalSince(made) < 30 * 86400, let cached = try? Data(contentsOf: file) {
             return cached
@@ -299,13 +301,14 @@ enum Avatars {
         return fresh
     }
 
-    /// fxtwitter 를 먼저 묻는다 — 키도 호출 한도 걱정도 없고, 큰 사진(400px)을 바로 준다.
-    /// 없는 아이디라고 분명히 답하면 거기서 끝내고, 그 밖의 실패만 unavatar 로 넘어간다.
+    /// 저장하는 프로필 사진 한 변 (px). 화면에서 크게 봐도 깨지지 않게 원본 크기 그대로.
+    static let side: CGFloat = 400
+
+    /// fxtwitter 를 먼저 묻고, 안 되면 unavatar 로 넘어간다.
+    /// fxtwitter 는 있는 계정도 가끔 "없다(404)"고 답해서, 없다는 답도 unavatar 에 한 번 더 묻는다.
     private static func download(x: String) async throws -> Data {
         do {
             return try await fromFxTwitter(x: x)
-        } catch Failure.notFound {
-            throw Failure.notFound
         } catch {
             return try await fromUnavatar(x: x)
         }
@@ -333,7 +336,7 @@ enum Avatars {
               let big = URL(string: raw.replacingOccurrences(of: "_normal.", with: "_400x400.")),
               let (img, imgResp) = try? await URLSession.shared.data(from: big),
               (imgResp as? HTTPURLResponse)?.statusCode == 200,
-              let image = UIImage(data: img), let small = square(image, side: 96) else { throw Failure.network }
+              let image = UIImage(data: img), let small = square(image, side: side) else { throw Failure.network }
         return small
     }
 
@@ -350,7 +353,43 @@ enum Avatars {
         case 429: throw Failure.limited
         default: throw Failure.network
         }
-        guard let image = UIImage(data: data), let small = square(image, side: 96) else { throw Failure.network }
+        guard let image = UIImage(data: data), let small = square(image, side: side) else { throw Failure.network }
         return small
+    }
+}
+
+extension Avatars {
+    /// 예전에 96px 로 받아 둔 프로필 사진을 한 번만 큰 사진으로 다시 받는다.
+    /// 아이디가 있는 것만, 하나씩 천천히. 실패한 건 원래 사진을 그대로 둔다.
+    @MainActor
+    static func upgradeOld(store: CatalogStore) async {
+        let flag = "fff.avatar.hq1"
+        guard !UserDefaults.standard.bool(forKey: flag) else { return }
+        func small(_ d: Data?) -> Bool {
+            guard let d, let img = UIImage(data: d) else { return false }
+            return img.size.width * img.scale < 200
+        }
+        let c = store.catalog
+        var handles: [String] = []
+        func add(_ x: String?, _ avatar: Data?) {
+            if let x, small(avatar), !handles.contains(where: { $0.caseInsensitiveCompare(x) == .orderedSame }) { handles.append(x) }
+        }
+        for s in c.shooters { add(s.x, s.avatar) }
+        for p in c.people { add(p.x, p.avatar) }
+        for s in c.suits { add(s.x, s.avatar) }
+        add(c.me.x, c.me.avatar)
+
+        for x in handles {
+            guard let data = try? await fetch(x: x, force: true) else { continue }
+            let same: (String?) -> Bool = { $0?.caseInsensitiveCompare(x) == .orderedSame }
+            store.edit { c in
+                for i in c.shooters.indices where same(c.shooters[i].x) && small(c.shooters[i].avatar) { c.shooters[i].avatar = data }
+                for i in c.people.indices where same(c.people[i].x) && small(c.people[i].avatar) { c.people[i].avatar = data }
+                for i in c.suits.indices where same(c.suits[i].x) && small(c.suits[i].avatar) { c.suits[i].avatar = data }
+                if same(c.me.x), small(c.me.avatar) { c.me.avatar = data }
+            }
+            try? await Task.sleep(for: .seconds(1.5))
+        }
+        UserDefaults.standard.set(true, forKey: flag)
     }
 }

@@ -393,6 +393,7 @@ struct EntitySheet: View {
     @State private var x = ""
     @State private var pattern = ""
     @State private var deleting = false
+    @State private var found: XLookupField.Found?
 
     /// 내 퍼슈트와 짝인 항목은 프로필의 퍼슈트 대장에서 지운다
     private var isMySuit: Bool { kind == .person && store.catalog.suits.contains { $0.personId == entry.id } }
@@ -401,7 +402,7 @@ struct EntitySheet: View {
         SheetBody(title: entry.name) {
             Field(label: "이름", text: $name)
             if kind == .person { Field(label: "역할 (선택)", text: $role, placeholder: "예: 주최") }
-            Field(label: "X 아이디 (선택)", text: $x, placeholder: "@handle 또는 x.com/handle", plain: true)
+            XLookupField(text: $x, found: $found)
             if kind == .shooter {
                 // 이 사진사가 주는 파일 이름의 모양. 맞는 사진은 묻지 않고 이 사진사로 채운다.
                 Field(label: "파일명 규칙 (선택)", text: $pattern, placeholder: "예: HARU_ 또는 *_haru*", plain: true)
@@ -412,13 +413,15 @@ struct EntitySheet: View {
             if let handle = entry.x, let url = URL(string: "https://x.com/\(handle)") {
                 // 주소로 열면 X 앱이 있을 때 앱으로 넘어간다
                 Button("X 에서 @\(handle) 열기") { openURL(url) }.buttonStyle(FillButtonStyle())
-                Button("아바타 새로 받기") { save(refetch: true) }.buttonStyle(FillButtonStyle())
             }
             if !isMySuit {
                 Button("목록에서 지우기") { deleting = true }
                     .font(.system(size: 15, weight: .bold)).foregroundStyle(Tone.red)
                     .frame(maxWidth: .infinity).frame(height: 44)
             }
+        }
+        .overlay(alignment: .topTrailing) {
+            XLookupField.Corner(found: found, current: normX(x) == entry.x ? entry.avatar : nil, name: name)
         }
         .confirm("\"\(entry.name)\" 지울까요?",
                  message: entry.count > 0 ? "이 \(kind == .shooter ? "사진사" : "퍼슈트")로 지정한 사진 \(entry.count)장에서 지정이 풀립니다. 사진과 사용 이력은 그대로 남습니다."
@@ -495,7 +498,12 @@ struct EntitySheet: View {
             }
         }
         if handle == nil { setAvatar(nil) }
-        if refetch || handle != entry.x { refreshAvatar(x: handle, force: refetch) { setAvatar($0) } }
+        if let found, found.handle == handle {
+            // 조회로 이미 받아 둔 사진을 바로 쓴다
+            setAvatar(found.data)
+        } else if refetch || handle != entry.x {
+            refreshAvatar(x: handle, force: refetch) { setAvatar($0) }
+        }
         toast("저장했어요")
         dismiss()
     }
