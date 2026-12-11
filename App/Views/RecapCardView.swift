@@ -11,6 +11,13 @@ struct RecapCardView: View {
     @State private var heroImage: UIImage?
     @State private var loading = true
     @State private var busy = false
+    @State private var pickingFont = false
+    @AppStorage("fff.recap.font") private var fontRaw = RecapFont.Choice.system.rawValue
+
+    private var fontChoice: RecapFont.Choice {
+        let c = RecapFont.Choice(rawValue: fontRaw) ?? .system
+        return c == .custom && RecapFont.customName == nil ? .system : c
+    }
 
     private var recap: Recap { store.catalog.recaps?[String(year)] ?? Recap() }
 
@@ -42,6 +49,34 @@ struct RecapCardView: View {
                     .font(.system(size: 12)).foregroundStyle(Tone.g600)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("글꼴").font(.system(size: 13, weight: .bold)).foregroundStyle(Tone.g700)
+                    Segmented(items: [SegItem(value: RecapFont.Choice.system, title: "기본"),
+                                      SegItem(value: RecapFont.Choice.pretendard, title: "프리텐다드"),
+                                      SegItem(value: RecapFont.Choice.custom, title: RecapFont.customName == nil ? "내 글꼴 넣기" : "내 글꼴")],
+                              selection: Binding(get: { fontChoice }, set: { c in
+                                  if c == .custom, RecapFont.customName == nil { pickingFont = true } else { fontRaw = c.rawValue }
+                              }))
+                    if fontChoice == .custom, let n = RecapFont.customName {
+                        HStack {
+                            Text(n).font(.system(size: 13)).foregroundStyle(Tone.g600).lineLimit(1)
+                            Spacer()
+                            Button("다른 파일로 바꾸기") { pickingFont = true }.font(.system(size: 13, weight: .bold))
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("아래 숫자").font(.system(size: 13, weight: .bold)).foregroundStyle(Tone.g700)
+                    HStack(spacing: 8) {
+                        statChip("events", "다녀온 행사")
+                        statChip("photos", "받은 사진")
+                        statChip("posted", "올린 사진")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
                 HStack(spacing: 8) {
                     Button("사진으로 저장") { save(card) }.buttonStyle(FillButtonStyle()).disabled(busy || loading)
                     Button("공유하기") { share(card) }.buttonStyle(PrimaryButtonStyle()).disabled(busy || loading)
@@ -53,7 +88,31 @@ struct RecapCardView: View {
         .background(Tone.bg)
         .navigationTitle("\(String(year)) 결산 카드")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: year) { await loadImages() }
+        .task(id: year) {
+            RecapFont.prepare()
+            await loadImages()
+        }
+        .fileImporter(isPresented: $pickingFont, allowedContentTypes: RecapFont.types) { result in
+            guard case .success(let url) = result else { return }
+            do {
+                let name = try RecapFont.importFont(url)
+                fontRaw = RecapFont.Choice.custom.rawValue
+                toast("\(name) 글꼴을 넣었어요")
+            } catch {
+                toast("글꼴 파일을 읽지 못했어요 (.ttf · .otf)")
+            }
+        }
+    }
+
+    private func statChip(_ key: String, _ title: String) -> some View {
+        let hidden = (recap.hiddenStats ?? []).contains(key)
+        return Chip(title: title, on: !hidden) {
+            store.updateRecap(year) { r in
+                var set = Set(r.hiddenStats ?? [])
+                if set.contains(key) { set.remove(key) } else { set.insert(key) }
+                r.hiddenStats = set.isEmpty ? nil : Array(set).sorted()
+            }
+        }
     }
 
     private func makeCard() -> RecapCard {
@@ -69,7 +128,8 @@ struct RecapCardView: View {
             caption = "\(s.month)월 · \(s.title)"
         }
         return RecapCard(year: year, name: name, handle: handle, hero: heroImage, heroCaption: caption,
-                         slots: slots, tiles: tiles, logo: recap.logo ?? false, dark: recap.dark ?? false, stats: stats)
+                         slots: slots, tiles: tiles, logo: recap.logo ?? false, dark: recap.dark ?? false, stats: stats,
+                         hiddenStats: Set(recap.hiddenStats ?? []), font: fontChoice)
     }
 
     private func loadImages() async {
@@ -138,6 +198,10 @@ struct RecapCard: View {
     let logo: Bool
     let dark: Bool
     let stats: RecapPlan.Stats
+    var hiddenStats: Set<String> = []
+    var font: RecapFont.Choice = .system
+
+    private func f(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { RecapFont.font(size, weight, font) }
 
     private var bg: Color { dark ? Color(uiColor: UIColor(hex: 0x0F1012)) : Color(uiColor: UIColor(hex: 0xFAFAF8)) }
     private var ink: Color { dark ? Color(uiColor: UIColor(hex: 0xF3F3F1)) : Color(uiColor: UIColor(hex: 0x111214)) }
@@ -147,16 +211,6 @@ struct RecapCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 32) {
-            HStack {
-                HStack(spacing: 10) {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(ink).frame(width: 22, height: 22)
-                    Text("Fursuit Fryday").font(.system(size: 18, weight: .semibold)).tracking(-0.2)
-                }
-                Spacer()
-                Text("\(String(year)) Year in Review").font(.system(size: 15, weight: .medium)).foregroundStyle(muted)
-            }
-            .frame(height: 24)
-
             ZStack(alignment: .bottomLeading) {
                 tileFill
                 if let hero {
@@ -164,9 +218,9 @@ struct RecapCard: View {
                 }
                 if let heroCaption {
                     HStack(spacing: 10) {
-                        Text("올해의 한 장").font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
+                        Text("올해의 한 장").font(f(14, .semibold)).foregroundStyle(ink)
                         Rectangle().fill(rule).frame(width: 1, height: 14)
-                        Text(heroCaption).font(.system(size: 14)).foregroundStyle(muted).lineLimit(1)
+                        Text(heroCaption).font(f(14)).foregroundStyle(muted).lineLimit(1)
                     }
                     .padding(.horizontal, 18)
                     .frame(height: 44)
@@ -178,11 +232,11 @@ struct RecapCard: View {
             .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
 
             HStack(alignment: .bottom) {
-                Text(String(year)).font(.system(size: 120, weight: .bold)).tracking(-6).frame(height: 104, alignment: .bottom)
+                Text(String(year)).font(f(120, .bold)).tracking(-6).frame(height: 104, alignment: .bottom)
                 Spacer()
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text(name).font(.system(size: 30, weight: .bold)).tracking(-0.5).lineLimit(1)
-                    if let handle { Text("@\(handle)").font(.system(size: 16)).foregroundStyle(muted) }
+                    Text(name).font(f(30, .bold)).tracking(-0.5).lineLimit(1)
+                    if let handle { Text("@\(handle)").font(f(16)).foregroundStyle(muted) }
                 }
                 .padding(.bottom, 6)
             }
@@ -193,16 +247,18 @@ struct RecapCard: View {
 
             Spacer(minLength: 0)
 
-            VStack(spacing: 0) {
-                Rectangle().fill(rule).frame(height: 1)
-                HStack(alignment: .top) {
-                    number(stats.events, "다녀온 행사")
-                    Spacer()
-                    number(stats.photos, "받은 사진")
-                    Spacer()
-                    number(stats.posted, "올린 사진")
+            let shown = [("events", stats.events, "다녀온 행사"), ("photos", stats.photos, "받은 사진"), ("posted", stats.posted, "올린 사진")]
+                .filter { !hiddenStats.contains($0.0) }
+            if !shown.isEmpty {
+                VStack(spacing: 0) {
+                    Rectangle().fill(rule).frame(height: 1)
+                    HStack(alignment: .top, spacing: 0) {
+                        ForEach(shown, id: \.0) { item in
+                            number(item.1, item.2).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(.top, 28)
                 }
-                .padding(.top, 28)
             }
         }
         .padding(.top, 68)
@@ -234,7 +290,7 @@ struct RecapCard: View {
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
             VStack(alignment: .leading, spacing: 3) {
-                Text("\(s.month)월").font(.system(size: 13, weight: .semibold)).foregroundStyle(muted)
+                Text("\(s.month)월").font(f(13, .semibold)).foregroundStyle(muted)
                 label(s)
             }
             .frame(width: 146, height: 38, alignment: .topLeading)
@@ -244,20 +300,20 @@ struct RecapCard: View {
     @ViewBuilder
     private func label(_ s: RecapSlot) -> some View {
         if s.kind == .empty {
-            Text("쉬어 간 달").font(.system(size: 14, weight: .medium)).foregroundStyle(muted)
+            Text("쉬어 간 달").font(f(14, .medium)).foregroundStyle(muted)
         } else if s.hidden {
-            Text("비공개").font(.system(size: 14, weight: .medium)).foregroundStyle(muted)
+            Text("비공개").font(f(14, .medium)).foregroundStyle(muted)
         } else if logo, let data = s.event?.logo, let img = UIImage(data: data) {
             Image(uiImage: img).resizable().scaledToFit().frame(maxWidth: 80, maxHeight: 20, alignment: .leading)
         } else {
-            Text(s.title).font(.system(size: 14, weight: .medium)).lineLimit(1)
+            Text(s.title).font(f(14, .medium)).lineLimit(1)
         }
     }
 
     private func number(_ n: Int, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("\(n)").font(.system(size: 52, weight: .bold)).tracking(-2)
-            Text(label).font(.system(size: 15)).foregroundStyle(muted)
+            Text("\(n)").font(f(52, .bold)).tracking(-2)
+            Text(label).font(f(15)).foregroundStyle(muted)
         }
     }
 }

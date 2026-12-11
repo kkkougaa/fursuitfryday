@@ -11,6 +11,8 @@ struct Recap: Codable, Hashable {
     /// 카드에서 행사 이름 대신 로고
     var logo: Bool?
     var dark: Bool?
+    /// 카드 아래 숫자 중 뺄 것: "events" · "photos" · "posted"
+    var hiddenStats: [String]?
 }
 
 struct RecapMonth: Codable, Hashable {
