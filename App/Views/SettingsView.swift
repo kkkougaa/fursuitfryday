@@ -69,6 +69,7 @@ struct SettingsView: View {
                 }
                 button("link.badge.plus", "purple", "링크에서 사진 가져오기", nil) { linking = true }
                 button("checkmark.seal.fill", "green", "X 에 올린 사진 찾기", nil) { findingPosted = true }
+                link(.recap, "calendar.badge.checkmark", "amber", "연말 결산 만들기", nil)
             }
 
             Section("사람과 퍼슈트") {

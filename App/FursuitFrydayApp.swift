@@ -105,6 +105,7 @@ enum Route: Hashable {
     case people
     case categories
     case careTags
+    case recap
 }
 
 extension View {
@@ -125,6 +126,7 @@ extension View {
             case .people: PeopleListView(kind: .person)
             case .categories: TagListView(care: false)
             case .careTags: TagListView(care: true)
+            case .recap: RecapView()
             }
         }
     }

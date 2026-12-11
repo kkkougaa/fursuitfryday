@@ -157,6 +157,8 @@ struct Catalog: Codable, Equatable {
     var imported: [String: String]?
     /// "공급처:폴더ID" · "공급처:owner:공유자ID" → 사진사 ID. 같은 링크·같은 공유자면 사진사를 미리 채운다.
     var linkShooters: [String: String]?
+    /// 연말 결산: "2026" → 그해에 고른 것. 옛 기록 파일에 없는 키라 옵셔널.
+    var recaps: [String: Recap]?
 
     /// 두 기록을 합친다. 사진은 장마다 나중에 고친 쪽, 나머지는 더 최근에 고친 기록이 이기고
     /// 한쪽에만 있는 항목은 남긴다. 지운 항목은 되살리지 않는다.
@@ -185,6 +187,7 @@ struct Catalog: Codable, Equatable {
         for (cam, id) in older.rules where out.rules[cam] == nil { out.rules[cam] = id }
         out.imported = (newer.imported ?? [:]).merging(older.imported ?? [:]) { mine, _ in mine }
         out.linkShooters = (newer.linkShooters ?? [:]).merging(older.linkShooters ?? [:]) { mine, _ in mine }
+        out.recaps = (newer.recaps ?? [:]).merging(older.recaps ?? [:]) { mine, _ in mine }
         return out
     }
 
