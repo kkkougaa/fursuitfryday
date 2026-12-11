@@ -21,6 +21,7 @@ struct PhotosView: View {
     @State private var tagging = false
     @State private var logging = false
     @State private var linking = false
+    @State private var editingShooter: String?
 
     init(filter: PhotoFilter, isTab: Bool = false) {
         self.isTab = isTab
@@ -112,6 +113,10 @@ struct PhotosView: View {
                         }
                         .padding(.horizontal, 20)
                         .padding(.top, 6)
+                        .contentShape(Rectangle())
+                        // 사진사별로 묶었을 때 머리글을 꾹 누르면 그 사진사 정보를 고친다
+                        .shooterMenu(group == "shooter" && filter.shooter == nil ? store.shooter(section.id) : nil,
+                                     editing: $editingShooter)
                     }
                     LazyVGrid(columns: columns, spacing: 2) {
                         ForEach(section.assets, id: \.localIdentifier) { a in
@@ -186,6 +191,7 @@ struct PhotosView: View {
             TagApplySheet(keys: selectedKeys).presentationDetents([.medium])
         }
         .fullScreenCover(isPresented: $linking) { LinkImportView() }
+        .shooterEditor($editingShooter)
         .sheet(isPresented: $logging) {
             UsageSheet(keys: selectedKeys) {
                 selected = []
@@ -500,9 +506,8 @@ struct TagPanel<MenuItems: View>: View {
         .namePrompt("새 행사", placeholder: "예: 케이퍼리 2026", isPresented: $addingEvent) { name in
             event = newEvent(name)
         }
-        .namePrompt("새 사진사", placeholder: "이름 또는 @아이디", isPresented: $addingShooter) { name in
-            // "@아이디"로 적으면 X 아이디로도 쓴다
-            if let id = store.addShooter(name, x: name.hasPrefix("@") ? name : nil) { shooter = id }
+        .shooterPrompt(isPresented: $addingShooter) { id in
+            shooter = id
         }
         .namePrompt("새 퍼슈트", isPresented: $addingPerson) { name in
             if let id = store.addPerson(name) { people.insert(id) }

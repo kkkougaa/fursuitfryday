@@ -424,3 +424,122 @@ extension View {
         }
     }
 }
+
+// MARK: 사진사 만들기 · 고치기
+
+/// 새 사진사: 이름과 X 아이디를 한 번에. 아이디는 비워 둬도 된다.
+/// 이름을 비우고 아이디만 쓰면 아이디를 이름으로 쓴다.
+struct ShooterPrompt: ViewModifier {
+    @Binding var isPresented: Bool
+    var suggested: String?
+    let done: (String) -> Void
+
+    @EnvironmentObject private var store: CatalogStore
+    @State private var name = ""
+    @State private var x = ""
+
+    func body(content: Content) -> some View {
+        content
+            .alert("새 사진사", isPresented: $isPresented) {
+                TextField("이름", text: $name)
+                TextField("X 아이디 (선택)", text: $x)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("만들기") {
+                    if let id = store.createShooter(name: name, x: x) { done(id) }
+                    name = ""; x = ""
+                }
+                Button("취소", role: .cancel) { name = ""; x = "" }
+            } message: {
+                Text("X 아이디는 비워 둬도 돼요. 쓰면 프로필 사진도 받아 와요.")
+            }
+            .onChange(of: isPresented) { _, shown in
+                if shown, name.isEmpty, let suggested { name = suggested }
+            }
+    }
+}
+
+extension View {
+    /// 새 사진사 알림창. 만들어진(또는 같은 이름으로 이미 있던) 사진사 ID 를 돌려준다.
+    func shooterPrompt(isPresented: Binding<Bool>, suggested: String? = nil, done: @escaping (String) -> Void) -> some View {
+        modifier(ShooterPrompt(isPresented: isPresented, suggested: suggested, done: done))
+    }
+
+    /// 사진사 ID 가 들어오면 그 사진사의 정보 수정 시트를 띄운다 (꾹 눌러 고치기)
+    func shooterEditor(_ id: Binding<String?>) -> some View {
+        modifier(ShooterEditHost(id: id))
+    }
+}
+
+extension CatalogStore {
+    /// 이름·아이디로 사진사를 만든다. 같은 이름이 있으면 그 사진사를 쓰고, 아이디가 비어 있었으면 채운다.
+    @discardableResult
+    func createShooter(name rawName: String, x rawX: String) -> String? {
+        var name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        var xText = rawX.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 예전처럼 이름 칸에 "@아이디"만 써도 된다
+        if xText.isEmpty, name.hasPrefix("@") { xText = name }
+        let handle = xText.isEmpty ? nil : normX(xText)
+        if !xText.isEmpty, handle == nil { toast("X 아이디 형식이 아니에요 — 이름만 저장할게요") }
+        if name.isEmpty { name = handle ?? "" }
+        if name.hasPrefix("@"), let handle { name = handle }
+        guard let id = addShooter(String(name.prefix(40)), x: handle) else { return nil }
+        if let handle {
+            var fill = false
+            edit { c in
+                if let i = c.shooters.firstIndex(where: { $0.id == id }), c.shooters[i].x == nil || c.shooters[i].avatar == nil {
+                    if c.shooters[i].x == nil { c.shooters[i].x = handle }
+                    fill = c.shooters[i].x == handle && c.shooters[i].avatar == nil
+                }
+            }
+            if fill {
+                refreshAvatar(x: handle) { [weak self] data in
+                    self?.edit { c in
+                        if let i = c.shooters.firstIndex(where: { $0.id == id }) { c.shooters[i].avatar = data }
+                    }
+                }
+            }
+        }
+        return id
+    }
+}
+
+/// 꾹 눌러 연 사진사 정보 수정 시트를 들고 있는다
+struct ShooterEditHost: ViewModifier {
+    @Binding var id: String?
+    @EnvironmentObject private var store: CatalogStore
+
+    private var entry: PeopleListView.Entry? {
+        guard let id, let s = store.catalog.shooters.first(where: { $0.id == id && !$0.unknown }) else { return nil }
+        let count = store.catalog.photos.values.filter { $0.shooter == id }.count
+        return PeopleListView.Entry(id: s.id, name: s.name, x: s.x, role: nil, avatar: s.avatar, count: count, pattern: s.filePattern)
+    }
+
+    func body(content: Content) -> some View {
+        content.sheet(item: Binding(get: { entry }, set: { if $0 == nil { id = nil } })) {
+            EntitySheet(kind: .shooter, entry: $0).presentationDetents([.medium, .large])
+        }
+    }
+}
+
+/// 사진사 줄을 꾹 누르면 나오는 메뉴
+struct ShooterContextMenu: ViewModifier {
+    let shooter: Shooter?
+    @Binding var editing: String?
+
+    func body(content: Content) -> some View {
+        if let s = shooter, !s.unknown {
+            content.contextMenu {
+                Button(s.x == nil ? "X 아이디 추가 · 정보 수정" : "사진사 정보 수정", systemImage: "pencil") { editing = s.id }
+            }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func shooterMenu(_ shooter: Shooter?, editing: Binding<String?>) -> some View {
+        modifier(ShooterContextMenu(shooter: shooter, editing: editing))
+    }
+}

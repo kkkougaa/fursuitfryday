@@ -45,8 +45,8 @@ struct LinkImportView: View {
             }
         }
         .onDisappear { importer.cancel() }
-        .namePrompt("새 사진사", placeholder: "이름 또는 @아이디", isPresented: $addingShooter) { name in
-            if let id = store.addShooter(name, x: name.hasPrefix("@") ? name : nil) { importer.shooterId = id }
+        .shooterPrompt(isPresented: $addingShooter, suggested: importer.listing?.ownerName) { id in
+            importer.shooterId = id
         }
         .sheet(item: $big) { item in
             BigPreview(image: importer.thumbs[item.id], name: item.name).presentationDetents([.large])

@@ -367,9 +367,10 @@ struct PeopleListView: View {
         .navigationTitle(kind == .shooter ? "사진사" : "같이 찍은 퍼슈트")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(item: $editing) { EntitySheet(kind: kind, entry: $0).presentationDetents([.medium, .large]) }
-        .namePrompt("새 \(label)", isPresented: $adding) { name in
-            if kind == .shooter { store.addShooter(name) } else { store.addPerson(name) }
+        .namePrompt("새 \(label)", isPresented: Binding(get: { adding && kind == .person }, set: { adding = $0 })) { name in
+            store.addPerson(name)
         }
+        .shooterPrompt(isPresented: Binding(get: { adding && kind == .shooter }, set: { adding = $0 })) { _ in }
     }
 }
 

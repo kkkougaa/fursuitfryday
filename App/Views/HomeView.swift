@@ -229,6 +229,7 @@ struct HomeView: View {
     @State private var suitGroups: [SuitGroup] = []
     @State private var suitReview: SuitGroup?
     @State private var suitTick = 0
+    @State private var editingShooter: String?
 
     private func record(_ a: PHAsset) -> PhotoRecord { store.record(library.key(for: a)) }
 
@@ -294,6 +295,7 @@ struct HomeView: View {
             Suggestion.applyRules(library: library, store: store, meta: meta)
         }
         .task(id: "\(library.all.count)-\(store.catalog.people.count)-\(suitTick)") { await scanSuits() }
+        .shooterEditor($editingShooter)
         .sheet(item: $suitReview) { g in
             ReviewSheet(title: "\(store.person(g.id)?.name ?? "") 인가요?", assets: g.assets, label: { "\($0)장에 붙이기" }) { chosen in
                 acceptSuit(g, chosen)
@@ -577,6 +579,7 @@ struct HomeView: View {
                 }
             }
             .buttonStyle(.plain)
+            .shooterMenu(s, editing: $editingShooter)
         }
         if !none.isEmpty {
             NavigationLink(value: Route.photos(PhotoFilter(noShooter: true))) {

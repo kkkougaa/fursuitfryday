@@ -291,6 +291,7 @@ struct EventDetailView: View {
     @State private var logoItem: PhotosPickerItem?
     @State private var review: Review?
     @State private var addingShooter: [PHAsset]?
+    @State private var editingShooter: String?
 
     /// 여러 장을 훑어보고 사진사나 퍼슈트를 붙이는 작업
     struct Review: Identifiable {
@@ -394,6 +395,7 @@ struct EventDetailView: View {
         .sheet(isPresented: $editing) { EventSheet(editing: e) }
         .sheet(isPresented: $addingSub) { SubSheet(eventId: e.id, editing: nil) }
         .sheet(item: $editingSub) { SubSheet(eventId: e.id, editing: $0) }
+        .shooterEditor($editingShooter)
         .sheet(item: $review) { job in
             ReviewSheet(title: job.title, assets: job.assets, preselected: job.preselected, label: { "\($0)장 지정하기" }) { chosen in
                 finish(job, chosen)
@@ -408,10 +410,9 @@ struct EventDetailView: View {
             }
             store.updateEvent(e.id) { if !$0.tags.contains(name) { $0.tags.append(name) } }
         }
-        .namePrompt("새 사진사", placeholder: "이름 또는 @아이디",
-                    isPresented: Binding(get: { addingShooter != nil }, set: { if !$0 { addingShooter = nil } })) { name in
-            if let assets = addingShooter, let id = store.addShooter(name, x: name.hasPrefix("@") ? name : nil) {
-                review = Review(title: name, assets: assets, shooterId: id, personId: nil)
+        .shooterPrompt(isPresented: Binding(get: { addingShooter != nil }, set: { if !$0 { addingShooter = nil } })) { id in
+            if let assets = addingShooter {
+                review = Review(title: store.shooter(id)?.name ?? "사진사", assets: assets, shooterId: id, personId: nil)
             }
         }
         .confirm("이 일정을 삭제할까요?",
@@ -512,6 +513,7 @@ struct EventDetailView: View {
                 }
             }
             .buttonStyle(.plain)
+            .shooterMenu(s, editing: $editingShooter)
         }
         let cameras = Dictionary(grouping: by[""] ?? []) { meta.camera($0.localIdentifier) ?? "카메라 정보 없음" }
         ForEach(cameras.keys.sorted { (cameras[$0]?.count ?? 0) > (cameras[$1]?.count ?? 0) }, id: \.self) { cam in

@@ -15,6 +15,7 @@ struct PhotoView: View {
     @State private var tagging = false
     @State private var addingEvent = false
     @State private var addingShooter = false
+    @State private var editingShooter: String?
     @State private var addingPerson = false
     @State private var removing: Usage?
     @State private var suggested: [String] = []
@@ -147,6 +148,7 @@ struct PhotoView: View {
                 .presentationDetents([.large])
         }
         .sheet(isPresented: $tagging) { TagApplySheet(keys: [key]).presentationDetents([.medium]) }
+        .shooterEditor($editingShooter)
         .namePrompt("새 행사", placeholder: "예: 케이퍼리 2026", isPresented: $addingEvent) { name in
             // 찍은 날을 행사 날짜로 잡는다
             var e = EventRecord(name: String(name.prefix(60)))
@@ -154,8 +156,8 @@ struct PhotoView: View {
             store.addEvent(e)
             store.update([key]) { $0.event = e.id }
         }
-        .namePrompt("새 사진사", placeholder: "이름 또는 @아이디", isPresented: $addingShooter) { name in
-            if let id = store.addShooter(name, x: name.hasPrefix("@") ? name : nil) { store.update([key]) { $0.shooter = id } }
+        .shooterPrompt(isPresented: $addingShooter) { id in
+            store.update([key]) { $0.shooter = id }
         }
         .namePrompt("새 퍼슈트", isPresented: $addingPerson) { name in
             if let id = store.addPerson(name) { store.update([key]) { if !$0.people.contains(id) { $0.people.append(id) } } }
@@ -218,6 +220,11 @@ struct PhotoView: View {
 
     private func shooterMenu(_ key: String, _ r: PhotoRecord, _ shooter: Shooter?) -> some View {
         Menu {
+            if let shooter, !shooter.unknown {
+                Button(shooter.x == nil ? "\(shooter.name) — X 아이디 추가" : "\(shooter.name) 정보 수정", systemImage: "pencil") {
+                    editingShooter = shooter.id
+                }
+            }
             Button("새 사진사 만들기", systemImage: "plus") { addingShooter = true }
             Divider()
             ForEach(store.catalog.shooters.filter { !$0.unknown }) { s in
@@ -359,6 +366,7 @@ struct UseSheet: View {
     @State private var link = ""
     @State private var busy = false
     @State private var copied = 0
+    @State private var saved = 0
     /// 고른 태그는 기기에 기억해 둔다 — 매번 같은 걸 다시 고르지 않게
     @AppStorage("fff.use.tags") private var picked = "#FursuitFriday"
     @AppStorage("fff.use.event") private var withEvent = true
@@ -435,18 +443,39 @@ struct UseSheet: View {
             }
             .sensoryFeedback(.success, trigger: copied)
 
+            Divider().padding(.vertical, 4)
+
+            // 이미 올렸다면: 링크를 넣고 아래 버튼을 눌러야 저장된다 — 입력만으로는 저장되지 않는다
+            Text("이미 올렸어요").font(.system(size: 17, weight: .bold)).foregroundStyle(Tone.g900)
             LinkField(link: $link)
 
-            Button("공유 없이 기록만") {
+            Button {
                 record()
                 dismiss()
+            } label: {
+                Label(hasLink ? "이 링크로 사용 완료" : "링크 없이 사용 완료로 표시", systemImage: "checkmark.circle.fill")
             }
-            .font(.system(size: 15, weight: .bold))
-            .foregroundStyle(Tone.g700)
-            .frame(maxWidth: .infinity)
-            .frame(height: 44)
+            .buttonStyle(UseDoneStyle(strong: hasLink))
+            .disabled(busy)
+
+            Text(hasLink ? "버튼을 눌러야 저장돼요. 누르면 이 사진이 '사용함'이 되고 링크가 이력에 남아요."
+                         : "링크는 나중에 사진 정보의 사용 이력에서 넣어도 돼요.")
+                .font(.system(size: 13)).foregroundStyle(hasLink ? Tone.amberText : Tone.g600)
+
+            if hasLink {
+                Button("저장하지 않고 닫기") { dismiss() }
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(Tone.g600)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+            }
         }
+        // 링크를 넣어 둔 채로 쓸어내려 닫으면 저장 안 된 줄 모르고 지나간다 — 버튼으로만 닫게
+        .interactiveDismissDisabled(hasLink)
+        .sensoryFeedback(.success, trigger: saved)
     }
+
+    private var hasLink: Bool { cleanLink(link) != nil }
 
     private var isVideo: Bool { asset.mediaType == .video }
 
@@ -456,7 +485,8 @@ struct UseSheet: View {
             r.usages.append(Usage(ch: value.map(channelOf) ?? "", url: value))
             r.plannedAt = nil
         }
-        toast("사용 이력을 저장했어요")
+        saved += 1
+        toast(value == nil ? "✓ 사용함으로 표시했어요" : "✓ 사용함으로 표시하고 링크를 저장했어요")
     }
 
     private func share() {
@@ -608,5 +638,22 @@ struct UsageSheet: View {
             }
             .buttonStyle(PrimaryButtonStyle())
         }
+    }
+}
+
+
+/// 사용 완료 버튼: 링크가 있으면 초록으로 꽉 차게, 없으면 연한 초록 테두리로
+struct UseDoneStyle: ButtonStyle {
+    var strong: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 17, weight: .bold))
+            .foregroundStyle(strong ? Color.white : Color.green)
+            .frame(maxWidth: .infinity)
+            .frame(height: 54)
+            .background(strong ? Color.green : Color.green.opacity(0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .opacity(configuration.isPressed ? 0.75 : 1)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
     }
 }
