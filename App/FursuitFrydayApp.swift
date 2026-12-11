@@ -71,7 +71,10 @@ struct MainTabs: View {
                 .tabItem { Label("프로필", systemImage: "person") }
         }
         .modifier(ClipboardBanner())
-        .task { await Avatars.upgradeOld(store: store) }
+        .task {
+            await Avatars.upgradeOld(store: store)
+            await Avatars.fillMissing(store: store)
+        }
     }
 }
 

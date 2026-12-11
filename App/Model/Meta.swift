@@ -278,14 +278,15 @@ enum Avatars {
 
         var text: String {
             switch self {
-            case .notFound: return "그 아이디로 프로필 사진을 찾지 못했어요"
-            case .limited: return "지금은 프로필 사진 서비스가 바빠요. 잠시 뒤 다시 해 보거나, 설정에서 unavatar 키를 넣어 주세요"
+            case .notFound: return "지금은 그 아이디의 프로필 사진을 못 찾았어요"
+            case .limited: return "지금은 프로필 사진 서비스가 바빠요. 잠시 뒤 다시 해 보세요"
             case .network: return "프로필 사진을 받아오지 못했어요"
             }
         }
     }
 
-    /// X 프로필 사진을 fxtwitter 에서 받고, 안 되면 unavatar.io 에서 받는다. 보내는 것은 X 아이디뿐이다.
+    /// X 프로필 사진을 fxtwitter 에서 받는다. 보내는 것은 X 아이디뿐이다.
+    /// 못 받은 것은 앱이 켜질 때 unavatar 무료판으로 하루 몇 개씩 조용히 채운다 (fillMissing).
     static func fetch(x: String, force: Bool = false) async throws -> Data {
         // 한 번 받은 사진은 기기에 둔다 — 같은 아이디를 다시 물어 호출 한도를 쓰지 않게. 30일이 지나면 새로 받는다.
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("avatars")
@@ -304,14 +305,8 @@ enum Avatars {
     /// 저장하는 프로필 사진 한 변 (px). 화면에서 크게 봐도 깨지지 않게 원본 크기 그대로.
     static let side: CGFloat = 400
 
-    /// fxtwitter 를 먼저 묻고, 안 되면 unavatar 로 넘어간다.
-    /// fxtwitter 는 있는 계정도 가끔 "없다(404)"고 답해서, 없다는 답도 unavatar 에 한 번 더 묻는다.
     private static func download(x: String) async throws -> Data {
-        do {
-            return try await fromFxTwitter(x: x)
-        } catch {
-            return try await fromUnavatar(x: x)
-        }
+        try await fromFxTwitter(x: x)
     }
 
     private static func fromFxTwitter(x: String) async throws -> Data {
@@ -340,12 +335,9 @@ enum Avatars {
         return small
     }
 
-    private static func fromUnavatar(x: String) async throws -> Data {
+    fileprivate static func fromUnavatar(x: String) async throws -> Data {
         var c = URLComponents(string: "https://unavatar.io/x/\(x)")!
         c.queryItems = [URLQueryItem(name: "fallback", value: "false")]
-        if let key = UserDefaults.standard.string(forKey: "fff.unavatar.pk"), !key.isEmpty {
-            c.queryItems?.append(URLQueryItem(name: "token", value: key))
-        }
         guard let url = c.url, let (data, resp) = try? await URLSession.shared.data(from: url) else { throw Failure.network }
         switch (resp as? HTTPURLResponse)?.statusCode {
         case 200: break
@@ -391,5 +383,46 @@ extension Avatars {
             try? await Task.sleep(for: .seconds(1.5))
         }
         UserDefaults.standard.set(true, forKey: flag)
+    }
+
+    /// 아이디는 있는데 프로필 사진이 없는 것을 unavatar 무료판으로 채운다.
+    /// 무료판은 하루 호출 수가 적어서, 하루 한 번 몇 개만 묻고 바쁘다고 하면 바로 멈춘다.
+    @MainActor
+    static func fillMissing(store: CatalogStore) async {
+        let flag = "fff.avatar.fillDay"
+        let today = Day.string(Date())
+        guard UserDefaults.standard.string(forKey: flag) != today else { return }
+        UserDefaults.standard.set(today, forKey: flag)
+        let c = store.catalog
+        var handles: [String] = []
+        func add(_ x: String?, _ avatar: Data?) {
+            if let x, avatar == nil, !handles.contains(where: { $0.caseInsensitiveCompare(x) == .orderedSame }) { handles.append(x) }
+        }
+        for s in c.shooters { add(s.x, s.avatar) }
+        for p in c.people { add(p.x, p.avatar) }
+        for s in c.suits { add(s.x, s.avatar) }
+        add(c.me.x, c.me.avatar)
+
+        for x in handles.prefix(8) {
+            let data: Data
+            do {
+                data = try await fromUnavatar(x: x)
+            } catch Failure.limited {
+                return
+            } catch {
+                continue
+            }
+            let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("avatars")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? data.write(to: dir.appendingPathComponent(x.lowercased() + "-\(Int(side)).jpg"), options: .atomic)
+            let same: (String?) -> Bool = { $0?.caseInsensitiveCompare(x) == .orderedSame }
+            store.edit { c in
+                for i in c.shooters.indices where same(c.shooters[i].x) && c.shooters[i].avatar == nil { c.shooters[i].avatar = data }
+                for i in c.people.indices where same(c.people[i].x) && c.people[i].avatar == nil { c.people[i].avatar = data }
+                for i in c.suits.indices where same(c.suits[i].x) && c.suits[i].avatar == nil { c.suits[i].avatar = data }
+                if same(c.me.x), c.me.avatar == nil { c.me.avatar = data }
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
     }
 }

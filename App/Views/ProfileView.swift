@@ -113,7 +113,7 @@ func refreshAvatar(x: String?, force: Bool = false, apply: @escaping (Data) -> V
             let data = try await Avatars.fetch(x: x, force: force)
             apply(data)
         } catch {
-            toast(((error as? Avatars.Failure)?.text ?? "프로필 사진을 받아오지 못했어요") + " 아이디는 저장돼요.")
+            toast(((error as? Avatars.Failure)?.text ?? "프로필 사진을 받아오지 못했어요") + " 아이디는 저장했고, 사진은 나중에 다시 채워 볼게요.")
         }
     }
 }

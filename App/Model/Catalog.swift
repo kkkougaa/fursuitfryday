@@ -135,8 +135,8 @@ struct Catalog: Codable, Equatable {
     var events: [EventRecord] = []
     var eventTags: [EventTag] = []
     var todos: [Todo] = []
-    var packing: [PackItem] = ["슈트 본체", "헤드", "핸드포 · 풋포", "쿨링 조끼 · 아이스팩", "얼음물 · 이온 음료", "여분 티셔츠 · 수건", "탈취 스프레이", "보조배터리"]
-        .enumerated().map { PackItem(id: "pk\($0.offset + 1)", text: $0.element) }
+    /// 짐 챙기기 공용 목록. 새로 시작하면 비어 있다 (예전 기록 파일은 저장된 목록을 그대로 읽는다).
+    var packing: [PackItem] = []
     var shooters: [Shooter] = []
     var people: [Person] = []
     var suits: [Suit] = []
