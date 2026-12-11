@@ -50,6 +50,8 @@ struct SetupView: View {
             }
 
             Button(firstRun ? "시작하기" : "이 앨범으로 바꾸기") {
+                // 처음이면 앨범을 고른 뒤 준비 단계(퍼슈트 등록 등)로 이어진다
+                if firstRun { UserDefaults.standard.set(true, forKey: "fff.setupPending") }
                 if let picked { library.choose(picked) }
                 if !firstRun { dismiss() }
             }

@@ -165,8 +165,6 @@ struct ScheduleView: View {
                     SectionHead("지난 일정", count: "\(past.count)")
                     ForEach(past) { row($0, upcoming: false) }
                 }
-
-                Button("일정 추가") { adding = true }.buttonStyle(FillButtonStyle()).padding(.top, 10)
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
@@ -174,6 +172,12 @@ struct ScheduleView: View {
         .background(Tone.bg)
         .navigationTitle("일정")
         .toolbarTitleDisplayMode(.inlineLarge)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { adding = true } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("일정 추가")
+            }
+        }
         .sheet(isPresented: $adding) { EventSheet(editing: nil) }
     }
 

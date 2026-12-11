@@ -292,6 +292,25 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         return ok ? created.value : nil
     }
 
+    /// 사진첩에 이미 있는 사진을 고른 앨범에 넣는다 (복사하지 않는다). 넣은 사진의 로컬 ID 를 돌려준다.
+    func addToAlbum(_ localIds: [String]) async throws -> [String] {
+        let albumId = try requireAlbum()
+        let found = PHAsset.fetchAssets(withLocalIdentifiers: localIds, options: nil)
+        guard found.count > 0 else { return [] }
+        var ids: [String] = []
+        found.enumerateObjects { a, _, _ in ids.append(a.localIdentifier) }
+        let picked = ids
+        let ok: Bool = await withCheckedContinuation { c in
+            PHPhotoLibrary.shared().performChanges({
+                let assets = PHAsset.fetchAssets(withLocalIdentifiers: picked, options: nil)
+                if let album = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [albumId], options: nil).firstObject {
+                    PHAssetCollectionChangeRequest(for: album)?.addAssets(assets)
+                }
+            }, completionHandler: { success, _ in c.resume(returning: success) })
+        }
+        return ok ? ids : []
+    }
+
     /// 파일 앱에서 고른 사진을 사진첩에 저장하고 고른 앨범에 넣는다.
     func importFiles(_ urls: [URL], progress: @escaping @MainActor (Int) -> Void) async throws -> Int {
         _ = try requireAlbum()

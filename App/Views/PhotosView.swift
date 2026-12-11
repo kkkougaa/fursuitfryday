@@ -14,7 +14,9 @@ struct PhotosView: View {
 
     @EnvironmentObject private var library: PhotoLibrary
     @EnvironmentObject private var store: CatalogStore
-    @AppStorage("fff.group") private var group = "event"
+    /// 모아보기에서 들어온 화면 안에서만 고르는 묶기. 사진 탭에는 영향이 없다 (탭은 늘 행사별).
+    @State private var innerGroup = "none"
+    private var group: String { isTab ? "event" : innerGroup }
     @State private var filter: PhotoFilter
     @State private var selecting: Bool
     @State private var selected: Set<String> = []
@@ -37,6 +39,7 @@ struct PhotosView: View {
         if let s = store.shooter(filter.shooter) { return s.name }
         if let p = store.person(filter.person) { return p.name }
         if let t = filter.tag { return "#\(t)" }
+        if filter.only != nil { return "방금 넣은 사진" }
         if filter.planned { return "업로드 후보" }
         if filter.unset { return "정리할 사진" }
         if filter.noEvent { return "행사 미지정" }
@@ -47,6 +50,7 @@ struct PhotosView: View {
 
     private var shown: [PHAsset] {
         let kept = library.all.filter { a in
+            if let only = filter.only, !only.contains(a.localIdentifier) { return false }
             let r = record(a)
             if filter.unset, !r.isUnfiled { return false }
             if filter.noEvent, r.event != nil { return false }
@@ -148,18 +152,18 @@ struct PhotosView: View {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 if selecting {
                     Button("전체 선택") { selected = Set(shown.map(\.localIdentifier)) }
-                } else {
+                } else if !isTab {
                     Menu {
-                        Picker("묶기", selection: $group) {
-                            Text("행사별").tag("event")
-                            Text("사진사별").tag("shooter")
-                            Text("퍼슈트별").tag("person")
+                        Picker("묶기", selection: $innerGroup) {
                             Text("묶지 않기").tag("none")
+                            if filter.event == nil { Text("행사별").tag("event") }
+                            if filter.shooter == nil { Text("사진사별").tag("shooter") }
+                            if filter.person == nil { Text("퍼슈트별").tag("person") }
                         }
                     } label: {
                         // 지금 무엇으로 묶여 있는지 글자로 보여준다
                         HStack(spacing: 3) {
-                            Text(["event": "행사별", "shooter": "사진사별", "person": "퍼슈트별"][group] ?? "묶지 않음")
+                            Text(["event": "행사별", "shooter": "사진사별", "person": "퍼슈트별"][innerGroup] ?? "묶지 않음")
                             Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .bold))
                         }
                         .font(.system(size: 15, weight: .semibold))
@@ -188,6 +192,18 @@ struct PhotosView: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: selected.isEmpty)
+        .onAppear {
+            if let only = filter.only, selecting, selected.isEmpty { selected = Set(only) }
+        }
+        // 아래 선택 패널이 떠 있으면 + 버튼과 탭 막대 흐림을 잠깐 치운다
+        .onChange(of: selecting && !selected.isEmpty) { _, panel in Chrome.shared.hideAdd = panel }
+        .onDisappear { Chrome.shared.hideAdd = false }
+        // 방금 넣은 사진은 앨범에 늦게 잡힐 수 있어서, 들어오는 대로 골라 둔다
+        .onChange(of: library.all.count) { _, _ in
+            if let only = filter.only, selecting {
+                selected.formUnion(only.filter { library.byId[$0] != nil })
+            }
+        }
         .sheet(isPresented: $tagging) {
             TagApplySheet(keys: selectedKeys).presentationDetents([.medium])
         }

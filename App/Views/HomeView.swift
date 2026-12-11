@@ -245,6 +245,7 @@ struct HomeView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                StartTips()
                 if store.catalog.opts.friday { fridayCard(unused, planned) }
                 DdayCard()
 

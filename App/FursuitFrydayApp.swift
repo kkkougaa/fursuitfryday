@@ -40,9 +40,17 @@ struct RootView: View {
     @EnvironmentObject private var library: PhotoLibrary
     /// 처음 안내를 다 봤거나 건너뛰었는지. 이미 앨범을 고른 사람에게는 띄우지 않는다.
     @AppStorage("fff.onboarded") private var onboarded = false
+    /// 처음 앨범을 고른 사람만 true. 이미 쓰던 사람은 키가 없어서 준비 단계를 건너뛴다.
+    @AppStorage("fff.setupPending") private var setupPending = false
+    @AppStorage("fff.tips.home") private var homeTips = false
 
     var body: some View {
-        if library.isReady {
+        if library.isReady, setupPending {
+            SetupFlowView {
+                homeTips = true
+                setupPending = false
+            }
+        } else if library.isReady {
             MainTabs()
         } else if !onboarded {
             OnboardingView { onboarded = true }
@@ -62,14 +70,19 @@ struct MainTabs: View {
         let home = o.homeTab.isEmpty ? (o.homeTitle.isEmpty ? "모아보기" : o.homeTitle) : o.homeTab
         TabView {
             NavigationStack { HomeView().routes() }
+                .tabBarHaze()
                 .tabItem { Label(home, systemImage: "square.grid.2x2") }
             NavigationStack { PhotosView(filter: PhotoFilter(), isTab: true).routes() }
+                .tabBarHaze()
                 .tabItem { Label("사진", systemImage: "photo") }
             NavigationStack { ScheduleView().routes() }
+                .tabBarHaze()
                 .tabItem { Label("일정", systemImage: "calendar") }
             NavigationStack { ProfileView().routes() }
+                .tabBarHaze()
                 .tabItem { Label("프로필", systemImage: "person") }
         }
+        .modifier(AddButton())
         .modifier(ClipboardBanner())
         .task {
             await Avatars.upgradeOld(store: store)
@@ -93,8 +106,10 @@ struct PhotoFilter: Hashable {
     var tag: String?
     /// 들어가자마자 선택 모드
     var selecting = false
+    /// 이 사진들만 (방금 + 로 넣은 사진). 들어가면 전부 골라 둔다.
+    var only: [String]?
 
-    var isActive: Bool { unset || noEvent || noShooter || unused || planned || event != nil || shooter != nil || person != nil || tag != nil }
+    var isActive: Bool { only != nil || unset || noEvent || noShooter || unused || planned || event != nil || shooter != nil || person != nil || tag != nil }
 }
 
 /// 화면 이동 값. 사진은 사진첩의 로컬 ID 로 가리킨다.
