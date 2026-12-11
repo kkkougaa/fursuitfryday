@@ -66,6 +66,7 @@ struct MainTabs: View {
             NavigationStack { ProfileView().routes() }
                 .tabItem { Label("프로필", systemImage: "person") }
         }
+        .modifier(ClipboardBanner())
     }
 }
 
