@@ -147,13 +147,18 @@ struct Suggestion: Identifiable {
             return first
         }
 
+        // "아니요"라고 한 사진은 장마다 기억해 둔다 — 묶음이 바뀌어도 같은 사진을 다시 묻지 않게
+        let refused = Set(store.catalog.dismissed.filter { $0.hasPrefix("near:") })
         var byEvent: [String: [PHAsset]] = [:]
         var byShooter: [String: [PHAsset]] = [:]
         for i in line.indices {
-            if records[i].event == nil, let e = guess(i, { $0.event }), store.event(e) != nil {
+            let key = library.key(for: line[i])
+            if records[i].event == nil, let e = guess(i, { $0.event }), store.event(e) != nil,
+               !refused.contains(nearRefusal(.event, e, key)) {
                 byEvent[e, default: []].append(line[i])
             }
-            if records[i].shooter == nil, let s = guess(i, { $0.shooter == unknown ? nil : $0.shooter }), store.shooter(s) != nil {
+            if records[i].shooter == nil, let s = guess(i, { $0.shooter == unknown ? nil : $0.shooter }), store.shooter(s) != nil,
+               !refused.contains(nearRefusal(.shooter, s, key)) {
                 byShooter[s, default: []].append(line[i])
             }
         }
@@ -170,6 +175,19 @@ struct Suggestion: Identifiable {
                                   note: nil, assets: assets))
         }
         return out
+    }
+
+    /// 이웃 제안에서 이 사진을 이 값으로 묻지 말라는 표시
+    static func nearRefusal(_ field: NearField, _ valueId: String, _ key: String) -> String {
+        "near:\(field == .event ? "event" : "shooter")→\(valueId)@\(key)"
+    }
+
+    /// 이 제안의 사진들을 다시 묻지 않게 기록할 값들
+    @MainActor
+    func refusals(_ library: PhotoLibrary, except kept: Set<String> = []) -> [String] {
+        guard case .near(let field, let valueId) = kind else { return [id] }
+        return assets.filter { !kept.contains($0.localIdentifier) }
+            .map { Suggestion.nearRefusal(field, valueId, library.key(for: $0)) }
     }
 
     /// 사용자가 "앞으로"를 켠 카메라는 묻지 않고 채운다. 이미 사진사가 있는 사진은 건드리지 않는다.
@@ -424,11 +442,13 @@ struct HomeView: View {
             }
             HStack(spacing: 10) {
                 Button(s.isMake ? "나중에" : "아니요") {
-                    if s.isMake || s.isNear {
+                    if s.isMake {
                         Suggestion.later.insert(s.id)
                         laterTick += 1
                     } else {
-                        store.edit { $0.dismissed.append(s.id) }
+                        // 아니라고 한 제안은 다시 띄우지 않는다 (이웃 제안은 사진마다 기억)
+                        let gone = s.refusals(library)
+                        store.edit { c in c.dismissed += gone.filter { !c.dismissed.contains($0) } }
                     }
                 }
                 .buttonStyle(FillButtonStyle())
@@ -465,8 +485,9 @@ struct HomeView: View {
         case .newEvent:
             return
         }
-        // 이웃 제안은 묶음이 계속 바뀐다 — 거절 기록을 남기면 그 행사·사진사 제안이 영영 안 뜬다
-        if !s.isNear { store.edit { $0.dismissed.append(s.id) } }
+        // 이웃 제안은 묶음이 계속 바뀌어서, 제안 전체가 아니라 빼고 고른 사진만 다시 안 묻게 기록한다
+        let gone = s.isNear ? s.refusals(library, except: Set(chosen.map(\.localIdentifier))) : [s.id]
+        store.edit { c in c.dismissed += gone.filter { !c.dismissed.contains($0) } }
         let out = s.assets.count - chosen.count
         toast(out > 0 ? "\(keys.count)장 적용 · \(out)장 제외" : "\(keys.count)장에 적용했어요")
     }
