@@ -5,6 +5,35 @@ private struct GridSection: Identifiable {
     let id: String
     let title: String?
     let assets: [PHAsset]
+
+    /// 찍은 날마다 나눈 덩어리 — 바둑판 위에 날짜를 달려고. 놓인 순서는 그대로 둔다.
+    var days: [DayChunk] {
+        var out: [DayChunk] = []
+        var day: Date??
+        var bucket: [PHAsset] = []
+        func flush() {
+            guard !bucket.isEmpty else { return }
+            let title = day.flatMap { $0.map(DateTracker.text) } ?? "날짜 모름"
+            out.append(DayChunk(id: "\(id)#\(out.count)", title: title, assets: bucket))
+            bucket = []
+        }
+        for a in assets {
+            let d = a.creationDate.map { Calendar.current.startOfDay(for: $0) }
+            if day == nil || day! != d {
+                flush()
+                day = .some(d)
+            }
+            bucket.append(a)
+        }
+        flush()
+        return out
+    }
+}
+
+private struct DayChunk: Identifiable {
+    let id: String
+    let title: String
+    let assets: [PHAsset]
 }
 
 /// 사진 격자. 사진 탭이자, 모아보기에서 행사·사진사·퍼슈트를 눌렀을 때의 화면이다.
@@ -130,12 +159,23 @@ struct PhotosView: View {
                         .shooterMenu(group == "shooter" && filter.shooter == nil ? store.shooter(section.id) : nil,
                                      editing: $editingShooter)
                     }
-                    LazyVGrid(columns: columns, spacing: 2) {
-                        ForEach(section.assets, id: \.localIdentifier) { a in
-                            cell(a, queue: filter.planned ? order[a.localIdentifier] : nil)
-                                .id(a.localIdentifier)
-                                .onAppear { dates.appear(pos[a.localIdentifier] ?? 0, a.creationDate) }
-                                .onDisappear { dates.disappear(pos[a.localIdentifier] ?? 0) }
+                    // 업로드 후보 대기열은 담은 순서라 날짜로 나누지 않는다
+                    ForEach(filter.planned ? [DayChunk(id: section.id, title: "", assets: section.assets)] : section.days) { chunk in
+                        if !filter.planned {
+                            // 묶음 머리글이 없으면(날짜순) 날짜가 곧 머리글
+                            Text(chunk.title)
+                                .font(.system(size: section.title == nil ? 15 : 13, weight: section.title == nil ? .bold : .semibold))
+                                .foregroundStyle(section.title == nil ? Tone.g900 : Tone.g600)
+                                .padding(.horizontal, 20)
+                                .padding(.top, section.title == nil ? 8 : 0)
+                        }
+                        LazyVGrid(columns: columns, spacing: 2) {
+                            ForEach(chunk.assets, id: \.localIdentifier) { a in
+                                cell(a, queue: filter.planned ? order[a.localIdentifier] : nil)
+                                    .id(a.localIdentifier)
+                                    .onAppear { dates.appear(pos[a.localIdentifier] ?? 0, a.creationDate) }
+                                    .onDisappear { dates.disappear(pos[a.localIdentifier] ?? 0) }
+                            }
                         }
                     }
                 }

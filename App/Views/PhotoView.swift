@@ -22,6 +22,13 @@ struct PhotoView: View {
     /// 이 사진과 닮은 순서 — 퍼슈트 고르는 목록을 이 순서로 세운다
     @State private var ranked: [String] = []
     @State private var meta: PhotoMeta?
+    /// 정보 시트를 끝까지 올렸는지. 처음엔 날짜만 보이게 아래에 걸쳐 둔다.
+    @State private var infoUp = false
+    /// 화면에 들어오면 시트가 아래에서 올라온다
+    @State private var appeared = false
+    /// 손가락으로 끄는 만큼. 놓으면 스프링으로 제자리(접힘/펼침)에 붙는다.
+    @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.38, bounce: 0.1)))
+    private var drag: CGFloat = 0
 
     var body: some View {
         if let asset = library.byId[localId] {
@@ -38,36 +45,38 @@ struct PhotoView: View {
         let event = store.event(r.event)
         let shooter = store.shooter(r.shooter)
 
-        return ScrollView {
-            VStack(spacing: 0) {
+        return GeometryReader { geo in
+            let full = geo.size.height
+            let peek: CGFloat = 112
+            // 펼치면 사진 윗부분이 조금 남게
+            let topY = min(150, full * 0.22)
+            let lowY = max(topY + 1, full - peek)
+            let rest = appeared ? (infoUp ? topY : lowY) : full
+            let y = min(max(rest + drag, topY - 24), full)
+            let open = min(max((lowY - y) / (lowY - topY), 0), 1)
+
+            ZStack(alignment: .top) {
+                Color.black
+                // 사진은 제자리에 있고, 정보 시트만 그 위로 올라온다 (구글 포토 사진 정보처럼)
                 Group {
                     if asset.mediaType == .video {
                         VideoBox(asset: asset)
                     } else {
-                        Thumb(asset: asset, side: 430, fit: true)
+                        Thumb(asset: asset, side: max(geo.size.width, lowY), fit: true)
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 440)
-                .background(Color.black)
+                .frame(width: geo.size.width, height: lowY)
                 .clipped()
-
-                // 구글 포토의 사진 정보처럼, 사진 위로 올라온 시트에 정보를 모은다
-                VStack(alignment: .leading, spacing: 4) {
-                    Capsule()
-                        .fill(Tone.g400.opacity(0.6))
-                        .frame(width: 40, height: 5)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 10)
-                        .accessibilityHidden(true)
-                    if let shot = asset.creationDate {
-                        Text("\(DateTracker.text(shot)) · \(shot.formatted(date: .omitted, time: .shortened))")
-                            .font(.system(size: 20, weight: .bold))
-                            .foregroundStyle(Tone.g900)
-                            .padding(.top, 10)
+                .overlay { Color.black.opacity(0.5 * open).allowsHitTesting(false) }
+                .contentShape(Rectangle())
+                // 사진을 위로 쓸어 올려도 정보가 열린다
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 24).onEnded { v in
+                        if v.translation.height < -40, abs(v.translation.height) > abs(v.translation.width) { setInfo(true) }
                     }
-                    statePill(r).padding(.top, 6)
+                )
 
+                infoSheet(asset, r, height: full - topY, peek: peek, topY: topY, lowY: lowY) {
                     SectionHead("분류")
                     VStack(spacing: 0) {
                         eventMenu(key, asset, event)
@@ -136,13 +145,20 @@ struct PhotoView: View {
                     .padding(.vertical, 6)
                     .background(Tone.fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 24)
-                .background(Tone.bg, in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous))
-                .padding(.top, -28)
+                .offset(y: y)
             }
+            .frame(width: geo.size.width, height: full)
+            .clipped()
         }
         .background(Tone.bg)
+        .toolbarBackground(Color.black, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+        .sensoryFeedback(.impact(weight: .light), trigger: infoUp)
+        .onAppear {
+            guard !appeared else { return }
+            withAnimation(.spring(duration: 0.5, bounce: 0.12).delay(0.1)) { appeared = true }
+        }
         .navigationTitle("사진")
         .navigationBarTitleDisplayMode(.inline)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -208,6 +224,64 @@ struct PhotoView: View {
             ranked = await SuitMatcher.shared.order(localId: localId)
         }
         .task { meta = await MetaStore.shared.load(localId) }
+    }
+
+    // MARK: 정보 시트
+
+    /// 아래에서 올라오는 정보 시트. 접혀 있으면 손잡이·날짜·상태만, 끌어 올리면 나머지가 펼쳐진다.
+    private func infoSheet<C: View>(_ asset: PHAsset, _ r: PhotoRecord, height: CGFloat, peek: CGFloat,
+                                    topY: CGFloat, lowY: CGFloat, @ViewBuilder content: () -> C) -> some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Capsule()
+                    .fill(Tone.g400.opacity(0.6))
+                    .frame(width: 40, height: 5)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 10)
+                if let shot = asset.creationDate {
+                    Text("\(DateTracker.text(shot)) · \(shot.formatted(date: .omitted, time: .shortened))")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(Tone.g900)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .padding(.top, 12)
+                }
+                statePill(r).padding(.top, 8)
+            }
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity, minHeight: peek, maxHeight: peek, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .onTapGesture { setInfo(!infoUp) }
+            .gesture(sheetDrag(topY: topY, lowY: lowY))
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint(infoUp ? "사진 정보 접기" : "사진 정보 펼치기")
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) { content() }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 24)
+            }
+            .scrollDisabled(!infoUp)
+            .scrollIndicators(.hidden)
+        }
+        .frame(height: height, alignment: .top)
+        .background(Tone.bg, in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous))
+        .shadow(color: .black.opacity(0.22), radius: 18, y: -2)
+    }
+
+    private func sheetDrag(topY: CGFloat, lowY: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 4)
+            .updating($drag) { v, state, _ in state = v.translation.height }
+            .onEnded { v in
+                // 손을 놓을 때의 기세까지 보고 가까운 쪽에 붙인다
+                let from = infoUp ? topY : lowY
+                setInfo(from + v.predictedEndTranslation.height < (topY + lowY) / 2)
+            }
+    }
+
+    private func setInfo(_ up: Bool) {
+        withAnimation(.spring(duration: 0.38, bounce: 0.1)) { infoUp = up }
     }
 
     // MARK: 조각

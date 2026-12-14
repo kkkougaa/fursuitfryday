@@ -290,8 +290,8 @@ enum Avatars {
     static func fetch(x: String, force: Bool = false) async throws -> Data {
         // 한 번 받은 사진은 기기에 둔다 — 같은 아이디를 다시 물어 호출 한도를 쓰지 않게. 30일이 지나면 새로 받는다.
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("avatars")
-        // 예전 96px 캐시와 섞이지 않게 이름을 바꿨다
-        let file = dir.appendingPathComponent(x.lowercased() + "-\(Int(side)).jpg")
+        // 예전 캐시와 섞이지 않게 이름을 바꿨다 (v2: 200px 로 받아 둔 것 버리기)
+        let file = cacheFile(dir, x)
         if !force, let made = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date,
            Date().timeIntervalSince(made) < 30 * 86400, let cached = try? Data(contentsOf: file) {
             return cached
@@ -304,6 +304,24 @@ enum Avatars {
 
     /// 저장하는 프로필 사진 한 변 (px). 화면에서 크게 봐도 깨지지 않게 원본 크기 그대로.
     static let side: CGFloat = 400
+
+    private static func cacheFile(_ dir: URL, _ x: String) -> URL {
+        dir.appendingPathComponent(x.lowercased() + "-\(Int(side))v2.jpg")
+    }
+
+    /// X 프로필 사진 주소의 크기 꼬리(_normal, _200x200 …)를 400px 로 바꾼다.
+    /// fxtwitter 는 이미 _200x200 으로 줘서, _normal 만 바꾸면 200px 로 받아 흐릿했다.
+    static func bigAvatarURL(_ raw: String) -> URL? {
+        let fixed = raw.replacingOccurrences(of: #"_(normal|bigger|mini|reasonably_small|\d+x\d+)(\.[A-Za-z]+)$"#,
+                                             with: "_400x400$2", options: .regularExpression)
+        return URL(string: fixed)
+    }
+
+    /// 저장된 사진의 짧은 변 (px). 못 읽으면 0.
+    static func pixelSide(_ data: Data?) -> CGFloat {
+        guard let data, let image = UIImage(data: data) else { return 0 }
+        return min(image.size.width * image.scale, image.size.height * image.scale)
+    }
 
     private static func download(x: String) async throws -> Data {
         try await fromFxTwitter(x: x)
@@ -326,9 +344,9 @@ enum Avatars {
             struct User: Decodable { let avatar_url: String? }
             let user: User?
         }
-        // 기본 주소는 48px(_normal) 이라 400px 로 바꿔 받는다
+        // 기본 주소는 작은 크기라 400px 로 바꿔 받는다
         guard let raw = (try? JSONDecoder().decode(Body.self, from: data))?.user?.avatar_url,
-              let big = URL(string: raw.replacingOccurrences(of: "_normal.", with: "_400x400.")),
+              let big = bigAvatarURL(raw),
               let (img, imgResp) = try? await URLSession.shared.data(from: big),
               (imgResp as? HTTPURLResponse)?.statusCode == 200,
               let image = UIImage(data: img), let small = square(image, side: side) else { throw Failure.network }
@@ -389,38 +407,45 @@ extension Avatars {
     /// 무료판은 하루 호출 수가 적어서, 하루 한 번 몇 개만 묻고 바쁘다고 하면 바로 멈춘다.
     @MainActor
     static func fillMissing(store: CatalogStore) async {
-        let flag = "fff.avatar.fillDay"
+        // 이름을 바꿔서, 업데이트 뒤 첫 실행에 흐린 사진을 바로 다시 받게
+        let flag = "fff.avatar.fillDay2"
         let today = Day.string(Date())
         guard UserDefaults.standard.string(forKey: flag) != today else { return }
         UserDefaults.standard.set(today, forKey: flag)
         let c = store.catalog
         var handles: [String] = []
         func add(_ x: String?, _ avatar: Data?) {
-            if let x, avatar == nil, !handles.contains(where: { $0.caseInsensitiveCompare(x) == .orderedSame }) { handles.append(x) }
+            // 없는 것, 그리고 예전에 작게 받아 흐린 것
+            if let x, avatar == nil || pixelSide(avatar) < side - 1,
+               !handles.contains(where: { $0.caseInsensitiveCompare(x) == .orderedSame }) { handles.append(x) }
         }
         for s in c.shooters { add(s.x, s.avatar) }
         for p in c.people { add(p.x, p.avatar) }
         for s in c.suits { add(s.x, s.avatar) }
         add(c.me.x, c.me.avatar)
 
-        for x in handles.prefix(8) {
+        for x in handles.prefix(12) {
             let data: Data
             do {
-                data = try await fromUnavatar(x: x)
+                // fxtwitter 가 400px 를 주고, 안 되면 unavatar 로
+                data = try await fromFxTwitter(x: x)
             } catch Failure.limited {
                 return
             } catch {
-                continue
+                do { data = try await fromUnavatar(x: x) } catch Failure.limited { return } catch { continue }
             }
+            let got = pixelSide(data)
             let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("avatars")
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try? data.write(to: dir.appendingPathComponent(x.lowercased() + "-\(Int(side)).jpg"), options: .atomic)
+            try? data.write(to: cacheFile(dir, x), options: .atomic)
             let same: (String?) -> Bool = { $0?.caseInsensitiveCompare(x) == .orderedSame }
+            // 직접 고른 사진은 건드리지 않게, 비었거나 새로 받은 게 더 선명할 때만 바꾼다
+            let better: (Data?) -> Bool = { $0 == nil || pixelSide($0) < got }
             store.edit { c in
-                for i in c.shooters.indices where same(c.shooters[i].x) && c.shooters[i].avatar == nil { c.shooters[i].avatar = data }
-                for i in c.people.indices where same(c.people[i].x) && c.people[i].avatar == nil { c.people[i].avatar = data }
-                for i in c.suits.indices where same(c.suits[i].x) && c.suits[i].avatar == nil { c.suits[i].avatar = data }
-                if same(c.me.x), c.me.avatar == nil { c.me.avatar = data }
+                for i in c.shooters.indices where same(c.shooters[i].x) && better(c.shooters[i].avatar) { c.shooters[i].avatar = data }
+                for i in c.people.indices where same(c.people[i].x) && better(c.people[i].avatar) { c.people[i].avatar = data }
+                for i in c.suits.indices where same(c.suits[i].x) && better(c.suits[i].avatar) { c.suits[i].avatar = data }
+                if same(c.me.x), better(c.me.avatar) { c.me.avatar = data }
             }
             try? await Task.sleep(for: .seconds(2))
         }

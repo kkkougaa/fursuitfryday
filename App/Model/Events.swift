@@ -28,7 +28,7 @@ struct EventRecord: Codable, Hashable, Identifiable {
     var going = true
     var place: String?
     var note: String?
-    /// 128px JPEG
+    /// 정사각 JPEG. 예전엔 128px, 지금은 1024px 까지.
     var logo: Data?
     var tags: [String] = []
     var sub: [SubItem] = []

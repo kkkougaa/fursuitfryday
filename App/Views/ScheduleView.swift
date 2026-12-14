@@ -440,7 +440,7 @@ struct EventDetailView: View {
             guard let item else { return }
             Task {
                 if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data),
-                   let small = Avatars.square(image, side: 512) {
+                   let small = Avatars.square(image, side: 1024) {
                     store.updateEvent(e.id) { $0.logo = small }
                 } else {
                     toast("이미지를 처리하지 못했어요")

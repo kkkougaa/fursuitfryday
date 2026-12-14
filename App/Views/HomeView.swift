@@ -611,9 +611,22 @@ struct HomeView: View {
             NavigationLink(value: Route.photos(PhotoFilter(event: e.id))) {
                 groupRow(e.name, [e.date.map(Day.dotted) ?? "날짜 미정", "\(mine.count)장"].joined(separator: " · "),
                          used: mine.filter { $0.1.isUsed }.count, closed: e.isClosed) { side in
-                    if let logo = e.logo {
+                    let cover = mine.first?.0
+                    // 예전에 작게(128px) 저장된 로고를 큰 타일에 늘리면 뭉개진다 → 그땐 대표 사진을 깔고 로고는 작게 얹는다
+                    let sharp = Avatars.pixelSide(e.logo) >= side * UIScreen.main.scale * 0.7
+                    if let logo = e.logo, sharp || cover == nil {
                         Avatar(data: logo, name: e.name, size: side, round: false)
-                    } else if let cover = mine.first?.0 {
+                    } else if let logo = e.logo, let cover {
+                        Thumb(asset: cover, side: side).frame(width: side, height: side)
+                            .clipShape(RoundedRectangle(cornerRadius: side > 150 ? 20 : 16, style: .continuous))
+                            .overlay(alignment: .bottomTrailing) {
+                                let badge = min(56, side * 0.32)
+                                Avatar(data: logo, name: e.name, size: badge, round: false)
+                                    .overlay(RoundedRectangle(cornerRadius: badge * 0.27, style: .continuous).stroke(.white, lineWidth: 2))
+                                    .shadow(color: .black.opacity(0.25), radius: 4, y: 1)
+                                    .padding(8)
+                            }
+                    } else if let cover {
                         Thumb(asset: cover, side: side).frame(width: side, height: side)
                             .clipShape(RoundedRectangle(cornerRadius: side > 150 ? 20 : 16, style: .continuous))
                     } else {

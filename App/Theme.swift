@@ -180,7 +180,8 @@ struct Thumb: View {
 
     var body: some View {
         ZStack {
-            Tone.fill
+            // 꽉 맞춰 보여 줄 땐 둘레를 비워 둔다 (상세 화면의 검은 바탕이 보이게)
+            if fit { Color.clear } else { Tone.fill }
             if let image {
                 Image(uiImage: image)
                     .resizable()
