@@ -1,5 +1,6 @@
 import CoreLocation
 import Photos
+import PhotosUI
 import SwiftUI
 
 /// "확인할 것" — 사진의 날짜·장소·카메라에서 나오는 분류 제안. 묻기만 하고, 확정은 사람이 한다.
@@ -635,6 +636,7 @@ struct HomeView: View {
                 }
             }
             .buttonStyle(.plain)
+            .modifier(EventContextMenu(event: e))
         }
         if let none = grouped[""] {
             NavigationLink(value: Route.photos(PhotoFilter(noEvent: true))) {
@@ -892,5 +894,58 @@ struct ReviewSheet: View {
         }
         .background(Tone.bg)
         .presentationDragIndicator(.visible)
+    }
+}
+
+/// 행사 타일을 꾹 누르면 — 이름 바꾸기, 이미지 바꾸기·지우기
+struct EventContextMenu: ViewModifier {
+    let event: EventRecord
+    @EnvironmentObject private var store: CatalogStore
+    @State private var renaming = false
+    @State private var name = ""
+    @State private var picking = false
+    @State private var item: PhotosPickerItem?
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu {
+                Button("이름 바꾸기", systemImage: "pencil") {
+                    name = event.name
+                    renaming = true
+                }
+                Button(event.logo == nil ? "이미지 넣기" : "이미지 바꾸기", systemImage: "photo") { picking = true }
+                if event.logo != nil {
+                    Button("이미지 지우고 대표 사진 쓰기", systemImage: "xmark", role: .destructive) {
+                        store.updateEvent(event.id) { $0.logo = nil }
+                        toast("이미지를 지웠어요")
+                    }
+                }
+            }
+            .alert("행사 이름", isPresented: $renaming) {
+                TextField("행사 이름", text: $name)
+                Button("저장") {
+                    let value = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+                    if !value.isEmpty, value != event.name {
+                        store.updateEvent(event.id) { $0.name = value }
+                        toast("이름을 바꿨어요")
+                    }
+                }
+                Button("취소", role: .cancel) {}
+            }
+            .photosPicker(isPresented: $picking, selection: $item, matching: .images)
+            .onChange(of: item) { _, picked in
+                guard let picked else { return }
+                Task {
+                    // 큰 타일에서도 선명하게 1024px 까지 남긴다
+                    if let data = try? await picked.loadTransferable(type: Data.self), let image = UIImage(data: data),
+                       let big = Avatars.square(image, side: 1024) {
+                        store.updateEvent(event.id) { $0.logo = big }
+                        toast("이미지를 바꿨어요")
+                    } else {
+                        toast("이미지를 처리하지 못했어요")
+                    }
+                    item = nil
+                }
+            }
     }
 }
