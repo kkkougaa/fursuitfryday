@@ -48,18 +48,36 @@ struct PhotoView: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 400)
+                .frame(height: 440)
+                .background(Color.black)
                 .clipped()
 
+                // 구글 포토의 사진 정보처럼, 사진 위로 올라온 시트에 정보를 모은다
                 VStack(alignment: .leading, spacing: 4) {
-                    statePill(r).padding(.top, 14)
+                    Capsule()
+                        .fill(Tone.g400.opacity(0.6))
+                        .frame(width: 40, height: 5)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 10)
+                        .accessibilityHidden(true)
+                    if let shot = asset.creationDate {
+                        Text("\(DateTracker.text(shot)) · \(shot.formatted(date: .omitted, time: .shortened))")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(Tone.g900)
+                            .padding(.top, 10)
+                    }
+                    statePill(r).padding(.top, 6)
 
                     SectionHead("분류")
-                    eventMenu(key, asset, event)
-                    if let event {
-                        NavigationLink(value: Route.event(event.id)) { ListRow("일정에서 열기", sub: event.range) }.buttonStyle(.plain)
+                    VStack(spacing: 0) {
+                        eventMenu(key, asset, event)
+                        if let event {
+                            NavigationLink(value: Route.event(event.id)) { ListRow("일정에서 열기", sub: event.range) }.buttonStyle(.plain)
+                        }
+                        shooterMenu(key, r, shooter)
                     }
-                    shooterMenu(key, r, shooter)
+                    .padding(.horizontal, 16)
+                    .background(Tone.fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
                     SectionHead("SNS 사용 이력", count: r.usages.isEmpty ? nil : "\(r.usages.count)건")
                     if r.usages.isEmpty { EmptyNote(text: "아직 등록된 사용 이력이 없어요") }
@@ -107,14 +125,21 @@ struct PhotoView: View {
                     .padding(.vertical, 6)
 
                     SectionHead("촬영 정보")
-                    info("촬영시각", asset.creationDate?.formatted(date: .numeric, time: .shortened))
-                    info("카메라", meta?.camera)
-                    info("렌즈", meta?.lens)
-                    info("노출", [meta?.exposure, meta?.iso.map { "ISO \($0)" }].compactMap { $0 }.joined(separator: " · "))
-                    info("해상도", "\(asset.pixelWidth) × \(asset.pixelHeight)")
+                    VStack(spacing: 0) {
+                        info("촬영시각", asset.creationDate?.formatted(date: .numeric, time: .shortened))
+                        info("카메라", meta?.camera)
+                        info("렌즈", meta?.lens)
+                        info("노출", [meta?.exposure, meta?.iso.map { "ISO \($0)" }].compactMap { $0 }.joined(separator: " · "))
+                        info("해상도", "\(asset.pixelWidth) × \(asset.pixelHeight)")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                    .background(Tone.fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 24)
+                .background(Tone.bg, in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous))
+                .padding(.top, -28)
             }
         }
         .background(Tone.bg)

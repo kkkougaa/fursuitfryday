@@ -249,7 +249,7 @@ struct HomeView: View {
     @State private var suitTick = 0
     @State private var editingShooter: String?
     /// 행사·사진사·퍼슈트 목록을 바둑판으로
-    @AppStorage("fff.home.grid") private var gridMode = false
+    @AppStorage("fff.home.grid") private var gridMode = true
 
     private func record(_ a: PHAsset) -> PhotoRecord { store.record(library.key(for: a)) }
 
@@ -311,7 +311,9 @@ struct HomeView: View {
                 .padding(.top, 4)
 
                 if gridMode {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 3), spacing: 14) {
+                    // 행사는 구글 포토 앨범처럼 두 줄 큰 표지, 사진사·퍼슈트는 세 줄
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: axis == .event ? 2 : 3),
+                              spacing: axis == .event ? 18 : 14) {
                         axisRows(records)
                     }
                 } else {
@@ -368,39 +370,54 @@ struct HomeView: View {
         return (6 - weekday + 7) % 7
     }
 
+    /// 이번 금요일 카드 — 아직 안 올린 사진 한 장을 크게 깔고 그 위에 디데이를 얹는다 (애플 사진 "모음"의 큰 카드처럼)
     private func fridayCard(_ unused: [PHAsset], _ planned: Int) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(daysToFriday == 0 ? "오늘은 #FursuitFriday" : "이번 금요일")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Tone.g700)
-                Text(daysToFriday == 0 ? "오늘" : "D-\(daysToFriday)")
-                    .font(.system(size: 30, weight: .bold))
-                    .foregroundStyle(Tone.g900)
-            }
-            Spacer()
-            HStack(spacing: -14) {
-                ForEach(unused.suffix(3), id: \.localIdentifier) { a in
-                    Thumb(asset: a, side: 44)
-                        .frame(width: 44, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Tone.fill, lineWidth: 2))
+        let cover = unused.last ?? library.all.last
+        let sub = ["아직 안 올린 사진 \(unused.count)장", planned > 0 ? "후보 \(planned)장" : nil].compactMap { $0 }.joined(separator: " · ")
+        // 담아 둔 후보가 있으면 그 대기열부터, 없으면 아직 안 올린 사진에서 고른다
+        return NavigationLink(value: Route.photos(planned > 0 ? PhotoFilter(planned: true) : PhotoFilter(unused: true))) {
+            Color.clear
+                .frame(maxWidth: .infinity)
+                .frame(height: 220)
+                .overlay {
+                    if let cover {
+                        Thumb(asset: cover, side: 600)
+                    } else {
+                        LinearGradient(colors: [Tone.blue.opacity(0.65), Tone.blue], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    }
                 }
-            }
-            // 담아 둔 후보가 있으면 그 대기열부터, 없으면 아직 안 올린 사진에서 고른다
-            NavigationLink(value: Route.photos(planned > 0 ? PhotoFilter(planned: true) : PhotoFilter(unused: true))) {
-                Text(planned > 0 ? "후보 \(planned)장" : "사진 고르기")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(Tone.onBlue)
-                    .padding(.horizontal, 16)
-                    .frame(height: 44)
-                    .background(Tone.blue, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            }
-            .buttonStyle(.plain)
+                .overlay {
+                    LinearGradient(colors: [.black.opacity(0), .black.opacity(0.62)], startPoint: .center, endPoint: .bottom)
+                }
+                .overlay(alignment: .bottomLeading) {
+                    HStack(alignment: .bottom, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(daysToFriday == 0 ? "오늘은 #FursuitFriday" : "이번 금요일 #FursuitFriday")
+                                .font(.system(size: 13, weight: .medium))
+                                .opacity(0.9)
+                            Text(daysToFriday == 0 ? "오늘" : "D-\(daysToFriday)")
+                                .font(.system(size: 36, weight: .heavy))
+                            Text(sub)
+                                .font(.system(size: 13))
+                                .opacity(0.9)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        Text(planned > 0 ? "후보 보기" : "사진 고르기")
+                            .font(.system(size: 15, weight: .bold))
+                            .padding(.horizontal, 16)
+                            .frame(height: 42)
+                            .background(.white.opacity(0.22), in: Capsule())
+                            .overlay(Capsule().stroke(.white.opacity(0.35), lineWidth: 1))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(18)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
-        .padding(.leading, 20)
-        .padding([.vertical, .trailing], 18)
-        .background(Tone.fill, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .buttonStyle(.plain)
+        .accessibilityLabel(daysToFriday == 0 ? "오늘은 퍼슈트 프라이데이, \(sub)" : "이번 금요일까지 \(daysToFriday)일, \(sub)")
     }
 
     private func strip(_ text: String, _ action: String, strong: Bool, to route: Route) -> some View {
@@ -577,7 +594,10 @@ struct HomeView: View {
     }
 
     /// 바둑판 한 칸의 그림 크기 — 화면 너비에서 여백(20×2)과 칸 사이(12×2)를 빼고 셋으로
-    private var tileSide: CGFloat { min(140, floor((UIScreen.main.bounds.width - 40 - 24) / 3)) }
+    private var tileSide: CGFloat {
+        let w = UIScreen.main.bounds.width
+        return axis == .event ? min(220, floor((w - 40 - 12) / 2)) : min(140, floor((w - 40 - 24) / 3))
+    }
 
     @ViewBuilder
     private func eventRows(_ records: [PhotoRecord]) -> some View {
@@ -595,7 +615,7 @@ struct HomeView: View {
                         Avatar(data: logo, name: e.name, size: side, round: false)
                     } else if let cover = mine.first?.0 {
                         Thumb(asset: cover, side: side).frame(width: side, height: side)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: side > 150 ? 20 : 16, style: .continuous))
                     } else {
                         Avatar(data: nil, name: e.name, size: side, round: false)
                     }
@@ -661,19 +681,20 @@ struct HomeView: View {
                                    @ViewBuilder lead: (CGFloat) -> L) -> some View {
         if gridMode {
             let side = tileSide
-            VStack(spacing: 6) {
+            let cover = axis == .event
+            VStack(alignment: cover ? .leading : .center, spacing: cover ? 4 : 6) {
                 lead(side)
                     .frame(width: side, height: side)
                     .hiddenInScreenshots(closed)
-                    .overlay(alignment: .topTrailing) {
+                    .overlay(alignment: cover ? .topLeading : .topTrailing) {
                         if used > 0 {
                             Text("사용 \(used)")
                                 .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(Tone.greenText)
-                                .padding(.horizontal, 7)
+                                .foregroundStyle(cover ? .white : Tone.greenText)
+                                .padding(.horizontal, 8)
                                 .frame(height: 22)
-                                .background(Tone.greenFill, in: Capsule())
-                                .padding(5)
+                                .background(cover ? AnyShapeStyle(.black.opacity(0.4)) : AnyShapeStyle(Tone.greenFill), in: Capsule())
+                                .padding(cover ? 8 : 5)
                         }
                     }
                     .overlay(alignment: .bottomLeading) {
@@ -682,11 +703,12 @@ struct HomeView: View {
                                 .padding(6).background(.black.opacity(0.45), in: Circle()).padding(5)
                         }
                     }
-                Text(title).font(.system(size: 14, weight: .bold)).foregroundStyle(Tone.g900).lineLimit(1)
+                Text(title).font(.system(size: cover ? 15 : 14, weight: .bold)).foregroundStyle(Tone.g900).lineLimit(1)
                     .hiddenInScreenshots(closed)
-                Text(meta).font(.system(size: 11)).foregroundStyle(Tone.g600).lineLimit(1)
+                    .padding(.top, cover ? 4 : 0)
+                Text(meta).font(.system(size: cover ? 12 : 11)).foregroundStyle(Tone.g600).lineLimit(1)
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: cover ? .leading : .center)
             .contentShape(Rectangle())
         } else {
             groupLine(title, meta, used: used, closed: closed, lead: lead(60))

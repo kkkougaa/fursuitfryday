@@ -24,6 +24,8 @@ struct PhotosView: View {
     @State private var logging = false
     @State private var linking = false
     @State private var editingShooter: String?
+    /// 맨 위에 보이는 사진 날짜 — 화면 전체가 아니라 날짜 알약·스크러버만 다시 그리게 따로 둔다
+    @State private var dates = DateTracker()
 
     init(filter: PhotoFilter, isTab: Bool = false) {
         self.isTab = isTab
@@ -102,13 +104,18 @@ struct PhotosView: View {
         let shown = self.shown
         let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: selecting ? 4 : 3)
         let order = Dictionary(uniqueKeysWithValues: shown.enumerated().map { ($0.element.localIdentifier, $0.offset + 1) })
+        let secs = sections(shown)
+        // 화면에 놓인 순서 — 묶어 보면 날짜순과 달라서 따로 센다. 퍼슈트별은 한 장이 여러 묶음에 들어갈 수 있다.
+        let laid = secs.flatMap(\.assets)
+        let pos = Dictionary(laid.enumerated().map { ($0.element.localIdentifier, $0.offset) }, uniquingKeysWith: { a, _ in a })
 
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 chips
                 Text("\(shown.count)장").font(.system(size: 13)).foregroundStyle(Tone.g600).padding(.horizontal, 20)
 
-                ForEach(sections(shown)) { section in
+                ForEach(secs) { section in
                     if let title = section.title {
                         HStack(alignment: .firstTextBaseline) {
                             Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(Tone.g900)
@@ -126,6 +133,9 @@ struct PhotosView: View {
                     LazyVGrid(columns: columns, spacing: 2) {
                         ForEach(section.assets, id: \.localIdentifier) { a in
                             cell(a, queue: filter.planned ? order[a.localIdentifier] : nil)
+                                .id(a.localIdentifier)
+                                .onAppear { dates.appear(pos[a.localIdentifier] ?? 0, a.creationDate) }
+                                .onDisappear { dates.disappear(pos[a.localIdentifier] ?? 0) }
                         }
                     }
                 }
@@ -144,6 +154,22 @@ struct PhotosView: View {
                 }
             }
             .padding(.bottom, 24)
+        }
+        // 구글 포토처럼 맨 위 사진의 날짜를 떠 있는 알약으로
+        .overlay(alignment: .top) {
+            if !selecting, !shown.isEmpty, !filter.planned {
+                DatePill(tracker: dates).padding(.top, 8)
+            }
+        }
+        // 사진이 많으면 오른쪽 끝을 끌어 빨리 넘긴다
+        .overlay(alignment: .trailing) {
+            if !selecting, laid.count > 60 {
+                Scrubber(tracker: dates, ids: laid.map(\.localIdentifier), dates: laid.map(\.creationDate)) { id in
+                    proxy.scrollTo(id, anchor: .top)
+                }
+                .padding(.vertical, 56)
+            }
+        }
         }
         .background(Tone.bg)
         .navigationTitle(title)
@@ -406,6 +432,120 @@ struct PhotosView: View {
             toast("\(keys.count)장 · 해제")
             selected = []
         }
+    }
+}
+
+/// 지금 맨 위에 보이는 칸과 그 사진의 날짜. 칸이 나타나고 사라질 때마다 바뀐다.
+final class DateTracker: ObservableObject {
+    private var visible: [Int: Date] = [:]
+    @Published private(set) var top = 0
+    @Published private(set) var label: String?
+    /// 스크러버를 끄는 동안 보여 줄 날짜
+    @Published var dragging: String?
+
+    func appear(_ pos: Int, _ date: Date?) {
+        visible[pos] = date ?? .distantPast
+        refresh()
+    }
+
+    func disappear(_ pos: Int) {
+        visible[pos] = nil
+        refresh()
+    }
+
+    private func refresh() {
+        guard let first = visible.keys.min() else { return }
+        if first != top { top = first }
+        // 맨 위(첫 줄)에서는 알약을 숨긴다 — 걸러보기 칩과 겹치지 않게
+        let text: String? = first == 0 ? nil : visible[first].flatMap { $0 == .distantPast ? nil : DateTracker.text($0) }
+        if text != label { label = text }
+    }
+
+    private static let thisYear: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ko_KR")
+        f.dateFormat = "M월 d일 EEEE"
+        return f
+    }()
+
+    private static let otherYear: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ko_KR")
+        f.dateFormat = "yyyy년 M월 d일 EEEE"
+        return f
+    }()
+
+    static func text(_ d: Date) -> String {
+        Calendar.current.isDate(d, equalTo: Date(), toGranularity: .year) ? thisYear.string(from: d) : otherYear.string(from: d)
+    }
+}
+
+/// 사진 위에 떠 있는 흰 날짜 알약
+struct DatePill: View {
+    @ObservedObject var tracker: DateTracker
+
+    var body: some View {
+        ZStack {
+            if let text = tracker.dragging ?? tracker.label {
+                Text(text)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(Tone.g900)
+                    .padding(.horizontal, 14)
+                    .frame(height: 34)
+                    .background(Tone.card, in: Capsule())
+                    .shadow(color: .black.opacity(0.14), radius: 8, y: 2)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: tracker.dragging ?? tracker.label)
+        .allowsHitTesting(false)
+    }
+}
+
+/// 오른쪽 끝의 손잡이 — 끌면 그 자리 사진으로 바로 넘어간다
+struct Scrubber: View {
+    @ObservedObject var tracker: DateTracker
+    let ids: [String]
+    let dates: [Date?]
+    let jump: (String) -> Void
+    @State private var drag: CGFloat?
+    @State private var last = -1
+
+    var body: some View {
+        GeometryReader { geo in
+            let handle: CGFloat = 48
+            let track = max(1, geo.size.height - handle)
+            let auto = ids.count > 1 ? CGFloat(tracker.top) / CGFloat(ids.count - 1) : 0
+            let frac = min(max(0, drag ?? auto), 1)
+            Capsule()
+                .fill(Tone.g900.opacity(drag == nil ? 0.3 : 0.65))
+                .frame(width: drag == nil ? 5 : 7, height: handle)
+                .frame(width: 32, height: handle)
+                .contentShape(Rectangle())
+                .offset(y: frac * track)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .gesture(
+                    DragGesture(minimumDistance: 0, coordinateSpace: .named("scrubber"))
+                        .onChanged { v in
+                            let f = min(max(0, (v.location.y - handle / 2) / track), 1)
+                            drag = f
+                            let i = Int((f * CGFloat(ids.count - 1)).rounded())
+                            guard i != last, ids.indices.contains(i) else { return }
+                            last = i
+                            jump(ids[i])
+                            tracker.dragging = dates[i].map(DateTracker.text)
+                        }
+                        .onEnded { _ in
+                            drag = nil
+                            last = -1
+                            tracker.dragging = nil
+                        }
+                )
+        }
+        .coordinateSpace(.named("scrubber"))
+        .frame(width: 32)
+        .sensoryFeedback(.selection, trigger: last)
+        .accessibilityHidden(true)
     }
 }
 
