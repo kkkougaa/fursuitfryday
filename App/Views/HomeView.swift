@@ -897,10 +897,13 @@ struct ReviewSheet: View {
     }
 }
 
-/// 행사 타일을 꾹 누르면 — 이름 바꾸기, 이미지 바꾸기·지우기
+/// 행사 타일을 꾹 누르면 — 이름 바꾸기, 이미지 바꾸기·지우기, 행사 삭제
 struct EventContextMenu: ViewModifier {
     let event: EventRecord
     @EnvironmentObject private var store: CatalogStore
+    @EnvironmentObject private var library: PhotoLibrary
+    @State private var deleting = false
+    @State private var photoCount = 0
     @State private var renaming = false
     @State private var name = ""
     @State private var picking = false
@@ -920,6 +923,22 @@ struct EventContextMenu: ViewModifier {
                         toast("이미지를 지웠어요")
                     }
                 }
+                Divider()
+                Button("행사 삭제", systemImage: "trash", role: .destructive) {
+                    photoCount = library.assets(event: event.id).count
+                    deleting = true
+                }
+            }
+            .confirm("‘\(event.name)’ 행사를 삭제할까요?",
+                     message: photoCount == 0 ? "체크리스트 · 약속 · 카테고리도 함께 사라집니다."
+                         : "이 행사로 분류된 사진 \(photoCount)장이 행사 미지정으로 돌아갑니다. 사진과 사용 이력은 지워지지 않습니다.",
+                     action: "삭제", isPresented: $deleting) {
+                // 일정 상세의 삭제와 똑같이: 사진은 지우지 않고 행사만 뗀다
+                let photos = library.assets(event: event.id)
+                store.update(photos.map { library.key(for: $0) }) { $0.event = nil }
+                store.edit { $0.events.removeAll { $0.id == event.id } }
+                store.markDeleted("events", event.id)
+                toast("행사를 삭제했어요")
             }
             .alert("행사 이름", isPresented: $renaming) {
                 TextField("행사 이름", text: $name)
