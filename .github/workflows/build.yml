@@ -20,7 +20,7 @@ on:
 jobs:
   build:
     if: github.ref != 'refs/heads/testflight'
-    runs-on: macos-15
+    runs-on: macos-26
     permissions:
       contents: write
     timeout-minutes: 30
@@ -29,10 +29,17 @@ jobs:
 
       - name: 최신 Xcode 선택
         run: |
-          XC=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          # App Store Connect 는 2027년 4월부터 iOS 27 SDK(Xcode 27 이상)로 만든 빌드만 받는다
+          ls -d /Applications/Xcode*.app
+          XC=$(ls -d /Applications/Xcode_2[7-9]*.app /Applications/Xcode_[3-9][0-9]*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          if [ -z "$XC" ]; then
+            echo "::error::러너에 Xcode 27 이상이 없다 (있는 것: $(ls -d /Applications/Xcode*.app | xargs -n1 basename | tr '\n' ' '))"
+            exit 1
+          fi
           echo "using $XC"
           sudo xcode-select -s "$XC"
           xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: XcodeGen 설치
         run: brew install xcodegen
@@ -100,17 +107,24 @@ jobs:
 
   testflight:
     if: github.ref == 'refs/heads/testflight'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
       - name: 최신 Xcode 선택
         run: |
-          XC=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          # App Store Connect 는 2027년 4월부터 iOS 27 SDK(Xcode 27 이상)로 만든 빌드만 받는다
+          ls -d /Applications/Xcode*.app
+          XC=$(ls -d /Applications/Xcode_2[7-9]*.app /Applications/Xcode_[3-9][0-9]*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1)
+          if [ -z "$XC" ]; then
+            echo "::error::러너에 Xcode 27 이상이 없다 (있는 것: $(ls -d /Applications/Xcode*.app | xargs -n1 basename | tr '\n' ' '))"
+            exit 1
+          fi
           echo "using $XC"
           sudo xcode-select -s "$XC"
           xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: XcodeGen 설치
         run: brew install xcodegen
