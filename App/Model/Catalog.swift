@@ -254,15 +254,26 @@ final class CatalogStore: ObservableObject {
     @Published private(set) var loadError: String?
 
     private let url: URL
+    /// 프로필·로고 사진 폴더 (CatalogImages)
+    private let imageDir: URL
+    /// 지금 디스크에 있는 사진 — 바뀐 것만 다시 쓰려고 기억해 둔다
+    private var written: [String: Data] = [:]
     private var saveTask: Task<Void, Never>?
 
     init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         url = dir.appendingPathComponent("catalog.json")
+        imageDir = dir.appendingPathComponent("images", isDirectory: true)
+        try? FileManager.default.createDirectory(at: imageDir, withIntermediateDirectories: true)
+        written = CatalogImages.readAll(imageDir)
+        var inline = false
         if let data = try? Data(contentsOf: url) {
             do {
                 catalog = try Catalog.decode(data)
+                // 예전 기록 파일은 사진이 안에 들어 있다 — 읽은 그대로 두고, 이번에 폴더로 옮긴다
+                inline = !CatalogImages.collect(catalog).isEmpty
+                CatalogImages.fill(&catalog, from: written)
             } catch {
                 // 깨진 파일을 빈 기록으로 조용히 덮어쓰면 복구할 길이 없어진다
                 let keep = dir.appendingPathComponent("catalog-broken-\(Int(Date().timeIntervalSince1970)).json")
@@ -271,6 +282,7 @@ final class CatalogStore: ObservableObject {
             }
         }
         Accent.apply(catalog.opts)
+        if inline { saveNow() }
     }
 
     // MARK: 고치기
@@ -433,9 +445,11 @@ final class CatalogStore: ObservableObject {
         scheduleSave()
     }
 
+    /// 기록을 내보냈다 — "바뀐 게 있어요" 표시를 끄고 내보낸 때를 남긴다(모아보기의 백업 띠가 본다)
     func markSynced() {
         dirty = false
         UserDefaults.standard.set(false, forKey: "fff.dirty")
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "fff.exportedAt")
     }
 
     private func touch() {
@@ -455,9 +469,79 @@ final class CatalogStore: ObservableObject {
         }
     }
 
+    /// 사진을 먼저 폴더에 쓰고, 그다음 사진을 뺀 기록 파일을 쓴다.
+    /// 사진 한 장이라도 못 쓰면 이번에는 예전처럼 사진을 기록 파일 안에 넣어 둔다 — 사진을 잃지 않게.
     func saveNow() {
         saveTask?.cancel()
-        guard let data = try? Catalog.encode(catalog) else { return }
+        let images = CatalogImages.collect(catalog)
+        var ok = true
+        for (name, data) in images where written[name] != data {
+            if (try? data.write(to: imageDir.appendingPathComponent(name), options: .atomic)) != nil {
+                written[name] = data
+            } else {
+                ok = false
+            }
+        }
+        // 지운 사람·행사의 사진 파일은 치운다. 기록 파일을 못 읽은 채라면 아무것도 지우지 않는다.
+        if ok, loadError == nil {
+            for name in written.keys where images[name] == nil {
+                try? FileManager.default.removeItem(at: imageDir.appendingPathComponent(name))
+                written[name] = nil
+            }
+        }
+        guard let data = try? Catalog.encode(ok ? CatalogImages.stripped(catalog) : catalog) else { return }
         try? data.write(to: url, options: .atomic)
+    }
+}
+
+/// 프로필·로고 사진은 기록 파일 밖 images 폴더에 한 장씩 둔다.
+/// 기록 파일(catalog.json)은 글자만 남아서, 태그 하나 고칠 때마다 사진까지 다시 쓰지 않는다.
+/// 앱 안의 기록(메모리)과 내보내기 파일에는 예전처럼 사진이 함께 들어 있다.
+enum CatalogImages {
+    private static func safe(_ id: String) -> String {
+        String(id.map { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") ? $0 : "_" })
+    }
+
+    static func name(_ kind: String, _ id: String) -> String { "\(kind)-\(safe(id)).jpg" }
+
+    /// 파일 이름 → 사진
+    static func collect(_ c: Catalog) -> [String: Data] {
+        var out: [String: Data] = [:]
+        if let d = c.me.avatar { out["me.jpg"] = d }
+        for x in c.shooters { if let d = x.avatar { out[name("shooter", x.id)] = d } }
+        for x in c.people { if let d = x.avatar { out[name("person", x.id)] = d } }
+        for x in c.suits { if let d = x.avatar { out[name("suit", x.id)] = d } }
+        for x in c.events { if let d = x.logo { out[name("event", x.id)] = d } }
+        return out
+    }
+
+    /// 사진을 뺀 기록 — 기록 파일에 쓰는 모양
+    static func stripped(_ c: Catalog) -> Catalog {
+        var c = c
+        c.me.avatar = nil
+        for i in c.shooters.indices { c.shooters[i].avatar = nil }
+        for i in c.people.indices { c.people[i].avatar = nil }
+        for i in c.suits.indices { c.suits[i].avatar = nil }
+        for i in c.events.indices { c.events[i].logo = nil }
+        return c
+    }
+
+    /// 폴더의 사진을 기록에 채운다. 기록 안에 이미 사진이 있으면 그쪽을 둔다(예전 파일이 더 정확하다).
+    static func fill(_ c: inout Catalog, from files: [String: Data]) {
+        guard !files.isEmpty else { return }
+        if c.me.avatar == nil { c.me.avatar = files["me.jpg"] }
+        for i in c.shooters.indices where c.shooters[i].avatar == nil { c.shooters[i].avatar = files[name("shooter", c.shooters[i].id)] }
+        for i in c.people.indices where c.people[i].avatar == nil { c.people[i].avatar = files[name("person", c.people[i].id)] }
+        for i in c.suits.indices where c.suits[i].avatar == nil { c.suits[i].avatar = files[name("suit", c.suits[i].id)] }
+        for i in c.events.indices where c.events[i].logo == nil { c.events[i].logo = files[name("event", c.events[i].id)] }
+    }
+
+    static func readAll(_ dir: URL) -> [String: Data] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        var out: [String: Data] = [:]
+        for n in names where n.hasSuffix(".jpg") {
+            if let d = try? Data(contentsOf: dir.appendingPathComponent(n)) { out[n] = d }
+        }
+        return out
     }
 }

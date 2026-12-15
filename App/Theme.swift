@@ -264,8 +264,9 @@ struct FlowLayout: Layout {
 
 enum Share {
     /// 공유 시트를 맨 위 화면에 띄운다. 실제로 어딘가에 올렸을 때만 done(true).
+    /// anyway: 복사·에어드롭·파일 저장도 끝까지 한 것으로 친다 (기록 내보내기처럼 게시가 아닌 공유)
     @MainActor
-    static func present(_ items: [Any], done: @escaping (Bool) -> Void) {
+    static func present(_ items: [Any], anyway: Bool = false, done: @escaping (Bool) -> Void) {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
         guard var top = scene?.keyWindow?.rootViewController else {
@@ -277,7 +278,7 @@ enum Share {
         // 복사·저장·에어드롭은 게시가 아니라서 사용 기록으로 치지 않는다
         let notPosting: Set<UIActivity.ActivityType> = [.copyToPasteboard, .saveToCameraRoll, .print, .assignToContact, .airDrop]
         vc.completionWithItemsHandler = { type, completed, _, _ in
-            done(completed && !(type.map(notPosting.contains) ?? true))
+            done(completed && (anyway || !(type.map(notPosting.contains) ?? true)))
         }
         top.present(vc, animated: true)
     }

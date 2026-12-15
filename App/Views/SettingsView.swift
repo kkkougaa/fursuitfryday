@@ -39,6 +39,8 @@ struct SettingsView: View {
     @State private var busy: String?
     @State private var fraction: Double?
     @State private var report: String?
+    /// 마지막으로 기록을 내보낸 때 (1970 기준 초, 0 = 아직)
+    @AppStorage("fff.exportedAt") private var exportedAt: Double = 0
     @State private var linking = false
     @State private var findingPosted = false
     @State private var incoming: Catalog?
@@ -98,7 +100,8 @@ struct SettingsView: View {
             } header: {
                 Text("백업")
             } footer: {
-                Text("기록은 이 기기에만 있고 아이폰 백업에 포함됩니다. 앱을 새로 깔았을 때는 내보내 둔 파일을 가져오면 됩니다.")
+                Text("기록은 이 기기에만 있고 아이폰 백업에 포함됩니다. 앱을 새로 깔았을 때는 내보내 둔 파일을 가져오면 됩니다."
+                     + (exportedAt > 0 ? " 마지막으로 내보낸 날: \(Date(timeIntervalSince1970: exportedAt).formatted(date: .long, time: .omitted))" : ""))
             }
 
             Section {
@@ -190,21 +193,7 @@ struct SettingsView: View {
         }
     }
 
-    /// 기록 파일을 공유 시트로 내보낸다 — 파일 앱·에어드롭·메일 어디로든
-    private func export() {
-        guard let data = try? Catalog.encode(store.catalog) else {
-            toast("기록을 내보내지 못했어요")
-            return
-        }
-        let name = "fursuitfryday-\(Day.today).json"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        do {
-            try data.write(to: url, options: .atomic)
-            Share.present([url]) { _ in }
-        } catch {
-            toast("기록을 내보내지 못했어요")
-        }
-    }
+    private func export() { Backup.export(store) }
 
     /// 이 앱에서 내보낸 기록 파일을 읽어, 합치기 전에 한 번 묻는다
     private func load(_ url: URL) {
@@ -782,5 +771,28 @@ struct CopyTemplateView: View {
         .background(Tone.bg)
         .navigationTitle("복사 템플릿")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// 기록 내보내기 — 설정과 모아보기의 백업 띠 두 곳에서 쓴다
+enum Backup {
+    /// 기록 파일을 공유 시트로 내보낸다 — 파일 앱·에어드롭·메일 어디로든.
+    /// 프로필·로고 사진도 파일 안에 같이 들어간다(앱 안에서는 따로 두지만, 내보낼 때는 하나로 묶는다).
+    @MainActor
+    static func export(_ store: CatalogStore) {
+        guard let data = try? Catalog.encode(store.catalog) else {
+            toast("기록을 내보내지 못했어요")
+            return
+        }
+        let name = "fursuitfryday-\(Day.today).json"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        do {
+            try data.write(to: url, options: .atomic)
+            Share.present([url], anyway: true) { done in
+                if done { store.markSynced() }
+            }
+        } catch {
+            toast("기록을 내보내지 못했어요")
+        }
     }
 }

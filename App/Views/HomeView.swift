@@ -251,6 +251,12 @@ struct HomeView: View {
     @State private var editingShooter: String?
     /// 행사·사진사·퍼슈트 목록을 바둑판으로
     @AppStorage("fff.home.grid") private var gridMode = true
+    /// 금요일 카드를 한 줄로 접어 둠
+    @AppStorage("fff.friday.folded") private var fridayFolded = false
+    /// 마지막으로 기록을 내보낸 때 (1970 기준 초, 0 = 아직)
+    @AppStorage("fff.exportedAt") private var exportedAt: Double = 0
+    /// 백업 띠에서 "나중에"를 누른 뒤 다시 띄울 때
+    @AppStorage("fff.backupLater") private var backupLater: Double = 0
 
     private func record(_ a: PHAsset) -> PhotoRecord { store.record(library.key(for: a)) }
 
@@ -260,12 +266,17 @@ struct HomeView: View {
         let planned = records.filter(\.isPlanned).count
         let unfiled = records.filter(\.isUnfiled).count
         let suggestions = Suggestion.build(library: library, store: store, meta: meta)
+        // 업로드 후보 대기열의 맨 앞 (사진 탭의 후보 목록과 같은 순서)
+        let nextPlanned = planned > 0
+            ? zip(library.all, records).filter { $0.1.isPlanned }
+                .min { ($0.1.plannedAt ?? .distantFuture) < ($1.1.plannedAt ?? .distantFuture) }?.0
+            : nil
         let title = store.catalog.opts.homeTitle.isEmpty ? "모아보기" : store.catalog.opts.homeTitle
 
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 StartTips()
-                if store.catalog.opts.friday { fridayCard(unused, planned) }
+                if store.catalog.opts.friday { fridayCard(unused, planned, next: nextPlanned) }
                 DdayCard()
 
                 if let error = store.loadError {
@@ -273,6 +284,8 @@ struct HomeView: View {
                         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                         .background(Tone.amberFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
+
+                if backupDue { backupStrip }
 
                 if library.all.isEmpty {
                     EmptyNote(text: "앨범에 사진이 없어요. 사진 앱에서 \"\(library.sourceTitle)\" 앨범에 사진을 넣어 주세요.")
@@ -371,54 +384,168 @@ struct HomeView: View {
         return (6 - weekday + 7) % 7
     }
 
-    /// 이번 금요일 카드 — 아직 안 올린 사진 한 장을 크게 깔고 그 위에 디데이를 얹는다 (애플 사진 "모음"의 큰 카드처럼)
-    private func fridayCard(_ unused: [PHAsset], _ planned: Int) -> some View {
-        let cover = unused.last ?? library.all.last
+    /// 이번 금요일 카드 — 올릴 사진 한 장을 크게 깔고 그 위에 디데이를 얹는다 (애플 사진 "모음"의 큰 카드처럼).
+    /// 담아 둔 후보가 있으면 대기열 맨 앞 사진을, 없으면 아직 안 올린 사진을 깐다 — 누르면 가는 목록과 같은 사진이다.
+    /// 요일과 상관없이 늘 보이고, 오른쪽 위 버튼으로 한 줄로 접어 둘 수 있다.
+    private func fridayCard(_ unused: [PHAsset], _ planned: Int, next: PHAsset?) -> some View {
+        let cover = planned > 0 ? (next ?? unused.last) : (unused.last ?? library.all.last)
         let sub = ["아직 안 올린 사진 \(unused.count)장", planned > 0 ? "후보 \(planned)장" : nil].compactMap { $0 }.joined(separator: " · ")
+        let title = daysToFriday == 0 ? "오늘은 #FursuitFriday" : "이번 금요일 #FursuitFriday"
+        let dday = daysToFriday == 0 ? "오늘" : "D-\(daysToFriday)"
         // 담아 둔 후보가 있으면 그 대기열부터, 없으면 아직 안 올린 사진에서 고른다
-        return NavigationLink(value: Route.photos(planned > 0 ? PhotoFilter(planned: true) : PhotoFilter(unused: true))) {
-            Color.clear
-                .frame(maxWidth: .infinity)
-                .frame(height: 220)
-                .overlay {
-                    if let cover {
-                        Thumb(asset: cover, side: 600)
-                    } else {
-                        LinearGradient(colors: [Tone.blue.opacity(0.65), Tone.blue], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    }
-                }
-                .overlay {
-                    LinearGradient(colors: [.black.opacity(0), .black.opacity(0.62)], startPoint: .center, endPoint: .bottom)
-                }
-                .overlay(alignment: .bottomLeading) {
-                    HStack(alignment: .bottom, spacing: 12) {
+        let route = Route.photos(planned > 0 ? PhotoFilter(planned: true) : PhotoFilter(unused: true))
+        let spoken = daysToFriday == 0 ? "오늘은 퍼슈트 프라이데이, \(sub)" : "이번 금요일까지 \(daysToFriday)일, \(sub)"
+        return Group {
+            if fridayFolded {
+                NavigationLink(value: route) {
+                    HStack(spacing: 12) {
+                        Group {
+                            if let cover {
+                                Thumb(asset: cover, side: 96)
+                            } else {
+                                Tone.blue.opacity(0.7)
+                            }
+                        }
+                        .frame(width: 44, height: 44)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(daysToFriday == 0 ? "오늘은 #FursuitFriday" : "이번 금요일 #FursuitFriday")
-                                .font(.system(size: 13, weight: .medium))
-                                .opacity(0.9)
-                            Text(daysToFriday == 0 ? "오늘" : "D-\(daysToFriday)")
-                                .font(.system(size: 36, weight: .heavy))
+                            Text("\(dday) · \(title)")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(Tone.g800)
+                                .lineLimit(1)
                             Text(sub)
                                 .font(.system(size: 13))
-                                .opacity(0.9)
+                                .foregroundStyle(Tone.g700)
                                 .lineLimit(1)
                         }
-                        Spacer(minLength: 8)
-                        Text(planned > 0 ? "후보 보기" : "사진 고르기")
-                            .font(.system(size: 15, weight: .bold))
-                            .padding(.horizontal, 16)
-                            .frame(height: 42)
-                            .background(.white.opacity(0.22), in: Capsule())
-                            .overlay(Capsule().stroke(.white.opacity(0.35), lineWidth: 1))
+                        Spacer(minLength: 52)
                     }
-                    .foregroundStyle(.white)
-                    .padding(18)
+                    .padding(.leading, 10)
+                    .frame(height: 64)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Tone.fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .buttonStyle(.plain)
+                .accessibilityLabel(spoken)
+                .overlay(alignment: .trailing) {
+                    foldButton(folded: true, light: false).padding(.trailing, 10)
+                }
+            } else {
+                NavigationLink(value: route) {
+                    Color.clear
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 220)
+                        .overlay {
+                            if let cover {
+                                Thumb(asset: cover, side: 600)
+                            } else {
+                                LinearGradient(colors: [Tone.blue.opacity(0.65), Tone.blue], startPoint: .topLeading, endPoint: .bottomTrailing)
+                            }
+                        }
+                        .overlay {
+                            LinearGradient(colors: [.black.opacity(0), .black.opacity(0.62)], startPoint: .center, endPoint: .bottom)
+                        }
+                        .overlay(alignment: .bottomLeading) {
+                            HStack(alignment: .bottom, spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(title)
+                                        .font(.system(size: 13, weight: .medium))
+                                        .opacity(0.9)
+                                    Text(dday)
+                                        .font(.system(size: 36, weight: .heavy))
+                                    Text(sub)
+                                        .font(.system(size: 13))
+                                        .opacity(0.9)
+                                        .lineLimit(1)
+                                }
+                                Spacer(minLength: 8)
+                                Text(planned > 0 ? "후보 보기" : "사진 고르기")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .padding(.horizontal, 16)
+                                    .frame(height: 42)
+                                    .background(.white.opacity(0.22), in: Capsule())
+                                    .overlay(Capsule().stroke(.white.opacity(0.35), lineWidth: 1))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(18)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(spoken)
+                .overlay(alignment: .topTrailing) {
+                    foldButton(folded: false, light: true).padding(12)
+                }
+            }
+        }
+    }
+
+    /// 금요일 카드 접기·펴기. 카드(링크) 위에 따로 얹어서, 눌러도 목록으로 넘어가지 않는다.
+    private func foldButton(folded: Bool, light: Bool) -> some View {
+        Button {
+            withAnimation(.snappy) { fridayFolded.toggle() }
+        } label: {
+            Image(systemName: folded ? "chevron.down" : "chevron.up")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(light ? .white : Tone.g700)
+                .frame(width: 32, height: 32)
+                .background(light ? AnyShapeStyle(Color.black.opacity(0.28)) : AnyShapeStyle(Tone.bg), in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(daysToFriday == 0 ? "오늘은 퍼슈트 프라이데이, \(sub)" : "이번 금요일까지 \(daysToFriday)일, \(sub)")
+        .accessibilityLabel(folded ? "금요일 카드 펼치기" : "금요일 카드 접기")
+    }
+
+    // MARK: 백업
+
+    /// 내보낸 뒤 바뀐 게 있고, 한 번도 안 내보냈거나 7일이 지났으면 띠를 띄운다
+    private var backupDue: Bool {
+        guard store.dirty, !store.catalog.photos.isEmpty else { return false }
+        let now = Date().timeIntervalSince1970
+        guard now >= backupLater else { return false }
+        return exportedAt == 0 || now - exportedAt > 7 * 86_400
+    }
+
+    private var backupStrip: some View {
+        let days = Int((Date().timeIntervalSince1970 - exportedAt) / 86_400)
+        let text = exportedAt == 0 ? "기록을 아직 한 번도 내보내지 않았어요" : "기록을 내보낸 지 \(days)일 지났어요"
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "externaldrive.badge.exclamationmark")
+                Text(text).fixedSize(horizontal: false, vertical: true)
+            }
+            .font(.system(size: 15, weight: .bold))
+            .foregroundStyle(Tone.amberText)
+            Text("기록은 이 폰에만 있어요. 파일로 내보내 두면 앱을 새로 깔아도 되살릴 수 있어요.")
+                .font(.system(size: 13))
+                .foregroundStyle(Tone.g700)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button {
+                    Backup.export(store)
+                } label: {
+                    Text("내보내기").font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16).frame(height: 38)
+                        .background(Tone.blue, in: Capsule())
+                }
+                Button {
+                    withAnimation(.snappy) { backupLater = Date().timeIntervalSince1970 + 3 * 86_400 }
+                } label: {
+                    Text("3일 뒤에").font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Tone.g700)
+                        .padding(.horizontal, 16).frame(height: 38)
+                        .background(Tone.bg, in: Capsule())
+                }
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Tone.amberFill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private func strip(_ text: String, _ action: String, strong: Bool, to route: Route) -> some View {
