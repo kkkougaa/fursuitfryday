@@ -116,6 +116,8 @@ struct PhotoFilter: Hashable {
 enum Route: Hashable {
     case photos(PhotoFilter)
     case photo(String)
+    /// 그리드에서 연 사진 — 화면에 놓인 순서를 같이 넘겨 좌우로 넘길 수 있게
+    case photoIn(String, [String])
     case event(String)
     case checklist(String)
     case packing
@@ -137,6 +139,7 @@ extension View {
             switch route {
             case .photos(let filter): PhotosView(filter: filter)
             case .photo(let id): PhotoView(localId: id)
+            case .photoIn(let id, let seq): PhotoView(localId: id, seq: seq)
             case .event(let id): EventDetailView(eventId: id)
             case .checklist(let id): ChecklistView(eventId: id)
             case .packing: PackingView()

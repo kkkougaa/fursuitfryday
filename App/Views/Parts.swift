@@ -347,24 +347,55 @@ struct EmptyNote: View {
 
 // MARK: 토스트
 
+/// 토스트 오른쪽 버튼 하나 (되돌리기 등)
+struct ToastAction {
+    let label: String
+    let run: @MainActor () -> Void
+}
+
 @MainActor
 final class Toaster: ObservableObject {
     static let shared = Toaster()
     @Published private(set) var text: String?
+    @Published private(set) var action: ToastAction?
     private var hide: Task<Void, Never>?
 
-    func show(_ message: String) {
+    func show(_ message: String, action: ToastAction? = nil) {
         text = message
+        self.action = action
         hide?.cancel()
+        // 버튼이 있으면 누를 틈을 주려고 더 오래 둔다
+        let wait: UInt64 = action == nil ? 2_200_000_000 : 5_500_000_000
         hide = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
-            if !Task.isCancelled { self?.text = nil }
+            try? await Task.sleep(nanoseconds: wait)
+            if !Task.isCancelled {
+                self?.text = nil
+                self?.action = nil
+            }
         }
+    }
+
+    func runAction() {
+        guard let action else { return }
+        hide?.cancel()
+        text = nil
+        self.action = nil
+        action.run()
     }
 }
 
 @MainActor
 func toast(_ message: String) { Toaster.shared.show(message) }
+
+/// 되돌릴 수 있는 일을 마친 뒤의 토스트. 부르기 전에 store.checkpoint() 로 찍어 둬야 한다.
+/// 되돌린 뒤에도 한 단계 더 남아 있으면 다시 권한다.
+@MainActor
+func undoToast(_ message: String, _ store: CatalogStore) {
+    Toaster.shared.show(message, action: ToastAction(label: "되돌리기") {
+        guard store.undo() else { return }
+        if store.canUndo { undoToast("되돌렸어요 · 한 번 더 되돌릴 수 있어요", store) } else { toast("되돌렸어요") }
+    })
+}
 
 struct ToastHost: ViewModifier {
     @ObservedObject private var toaster = Toaster.shared
@@ -372,9 +403,18 @@ struct ToastHost: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay(alignment: .bottom) {
             if let text = toaster.text {
-                Text(text)
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(Tone.g900)
+                HStack(spacing: 12) {
+                    Text(text)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(Tone.g900)
+                    if let action = toaster.action {
+                        Button(action.label) { toaster.runAction() }
+                            .font(.system(size: 14, weight: .heavy))
+                            .foregroundStyle(Tone.blueText)
+                            .frame(minHeight: 44)
+                            .buttonStyle(.plain)
+                    }
+                }
                     .padding(.horizontal, 18)
                     .frame(minHeight: 44)
                     .liquidGlass()

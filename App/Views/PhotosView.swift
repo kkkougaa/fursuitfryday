@@ -43,6 +43,9 @@ struct PhotosView: View {
 
     @EnvironmentObject private var library: PhotoLibrary
     @EnvironmentObject private var store: CatalogStore
+    @EnvironmentObject private var meta: MetaStore
+    /// 파일명·카메라·캡션·태그·행사·사진사 이름에서 찾는 말. 사진이 많을 때만 검색칸이 뜬다.
+    @State private var query = ""
     /// 모아보기에서 들어온 화면 안에서만 고르는 묶기. 사진 탭에는 영향이 없다 (탭은 늘 행사별).
     @State private var innerGroup = "none"
     private var group: String { isTab ? "event" : innerGroup }
@@ -79,7 +82,20 @@ struct PhotosView: View {
         return "사진"
     }
 
+    /// 검색칸을 띄울 만큼 사진이 많은가 (한 화면을 넘으면)
+    private var searchOn: Bool { library.all.count >= 60 || !query.isEmpty }
+
+    private func matches(_ a: PHAsset, _ r: PhotoRecord, _ q: String) -> Bool {
+        let id = a.localIdentifier
+        let fields: [String?] = [meta.names[id], meta.camera(id), meta.metas[id]?.lens, r.caption,
+                                 store.event(r.event)?.name, store.shooter(r.shooter)?.name]
+            + r.tags.map { Optional($0) }
+            + r.people.map { store.person($0)?.name }
+        return fields.contains { $0?.localizedStandardContains(q) ?? false }
+    }
+
     private var shown: [PHAsset] {
+        let q = query.trimmingCharacters(in: .whitespaces)
         let kept = library.all.filter { a in
             if let only = filter.only, !only.contains(a.localIdentifier) { return false }
             let r = record(a)
@@ -92,6 +108,7 @@ struct PhotosView: View {
             if let s = filter.shooter, r.shooter != s { return false }
             if let p = filter.person, !r.people.contains(p) { return false }
             if let t = filter.tag, !r.tags.contains(t) { return false }
+            if !q.isEmpty, !matches(a, r, q) { return false }
             return true
         }
         if filter.planned {
@@ -137,6 +154,9 @@ struct PhotosView: View {
         // 화면에 놓인 순서 — 묶어 보면 날짜순과 달라서 따로 센다. 퍼슈트별은 한 장이 여러 묶음에 들어갈 수 있다.
         let laid = secs.flatMap(\.assets)
         let pos = Dictionary(laid.enumerated().map { ($0.element.localIdentifier, $0.offset) }, uniquingKeysWith: { a, _ in a })
+        // 상세에서 좌우로 넘길 순서 — 화면에 놓인 그대로 (한 장이 여러 묶음에 있으면 처음 것만)
+        var seen = Set<String>()
+        let seq = laid.map(\.localIdentifier).filter { seen.insert($0).inserted }
 
         ScrollViewReader { proxy in
         ScrollView {
@@ -171,7 +191,7 @@ struct PhotosView: View {
                         }
                         LazyVGrid(columns: columns, spacing: 2) {
                             ForEach(chunk.assets, id: \.localIdentifier) { a in
-                                cell(a, queue: filter.planned ? order[a.localIdentifier] : nil)
+                                cell(a, queue: filter.planned ? order[a.localIdentifier] : nil, seq: seq)
                                     .id(a.localIdentifier)
                                     .onAppear { dates.appear(pos[a.localIdentifier] ?? 0, a.creationDate) }
                                     .onDisappear { dates.disappear(pos[a.localIdentifier] ?? 0) }
@@ -212,6 +232,11 @@ struct PhotosView: View {
         }
         }
         .background(Tone.bg)
+        .modifier(SearchIf(on: searchOn, text: $query))
+        .onChange(of: query.isEmpty) { _, empty in
+            // 파일 이름은 처음 찾을 때 한 번 훑어 둔다 (사진을 열지 않아서 빠르다)
+            if !empty { meta.indexNames(library.all.map(\.localIdentifier)) }
+        }
         .navigationTitle(title)
         .toolbarTitleDisplayMode(isTab ? .inlineLarge : .inline)
         .toolbar {
@@ -291,10 +316,17 @@ struct PhotosView: View {
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                if filter.unset { Chip(title: "미분류 ✕", on: true) { filter.unset = false } }
-                // 미지정·업로드 후보는 다른 화면(모아보기 등)에서 들어왔을 때만 끌 수 있게 보인다
-                if filter.noEvent { Chip(title: "행사 미지정 ✕", on: true) { filter.noEvent = false } }
-                if filter.noShooter { Chip(title: "사진사 미지정 ✕", on: true) { filter.noShooter = false } }
+                // 미지정은 메뉴에서 바로 고른다. 예전에는 다른 화면에서 들어왔을 때만 보였고
+                // 웹 버전은 누를 때마다 다음 조건으로 돌아서, 지나치면 한 바퀴를 다시 돌아야 했다.
+                menuChip(unsetTitle, on: unsetOn) {
+                    unsetOption("하나라도 미지정", "questionmark.square.dashed", unset: true) { $0.isUnfiled }
+                    unsetOption("행사 미지정", "calendar.badge.exclamationmark", event: true) { $0.event == nil }
+                    unsetOption("사진사 미지정", "camera.badge.ellipsis", shooter: true) { $0.shooter == nil }
+                    unsetOption("둘 다 미지정", "square.dashed", event: true, shooter: true) { $0.event == nil && $0.shooter == nil }
+                    if unsetOn {
+                        Button("필터 해제", role: .destructive) { setUnset() }
+                    }
+                }
                 Chip(title: "미사용만", on: filter.unused) { filter.unused.toggle() }
                 if filter.planned { Chip(title: "업로드 후보 ✕", on: true) { filter.planned = false } }
                 menuChip(store.event(filter.event)?.name ?? "행사", on: filter.event != nil) {
@@ -336,6 +368,33 @@ struct PhotosView: View {
         .sensoryFeedback(.selection, trigger: filter)
     }
 
+    private var unsetOn: Bool { filter.unset || filter.noEvent || filter.noShooter }
+
+    private var unsetTitle: String {
+        if filter.unset { return "하나라도 미지정" }
+        if filter.noEvent, filter.noShooter { return "둘 다 미지정" }
+        if filter.noEvent { return "행사 미지정" }
+        if filter.noShooter { return "사진사 미지정" }
+        return "미분류"
+    }
+
+    private func setUnset(unset: Bool = false, event: Bool = false, shooter: Bool = false) {
+        filter.unset = unset
+        filter.noEvent = event
+        filter.noShooter = shooter
+    }
+
+    /// 미지정 메뉴 한 줄 — 몇 장인지 같이 보여 준다
+    private func unsetOption(_ title: String, _ symbol: String, unset: Bool = false, event: Bool = false, shooter: Bool = false,
+                             count test: (PhotoRecord) -> Bool) -> some View {
+        let n = library.all.reduce(0) { $0 + (test(record($1)) ? 1 : 0) }
+        let on = filter.unset == unset && filter.noEvent == event && filter.noShooter == shooter
+        return Button { setUnset(unset: unset, event: event, shooter: shooter) } label: {
+            Label(on ? "✓ \(title)" : title, systemImage: symbol)
+            Text("\(n)장")
+        }
+    }
+
     private func menuChip<C: View>(_ title: String, on: Bool, @ViewBuilder _ content: () -> C) -> some View {
         Menu(content: content) {
             HStack(spacing: 4) {
@@ -353,7 +412,7 @@ struct PhotosView: View {
     // MARK: 칸
 
     @ViewBuilder
-    private func cell(_ a: PHAsset, queue: Int?) -> some View {
+    private func cell(_ a: PHAsset, queue: Int?, seq: [String]) -> some View {
         let id = a.localIdentifier
         let on = selected.contains(id)
         let r = record(a)
@@ -374,7 +433,7 @@ struct PhotosView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(on ? "사진 선택됨" : "사진 선택")
         } else {
-            NavigationLink(value: Route.photo(id)) {
+            NavigationLink(value: Route.photoIn(id, seq)) {
                 tile
                     .overlay(alignment: .bottomTrailing) { StatusBadge(record: r).padding(6) }
                     .overlay(alignment: .topLeading) {
@@ -409,13 +468,14 @@ struct PhotosView: View {
 
     private func apply(_ eventId: String?, _ shooterId: String?, _ personIds: Set<String>) {
         let keys = selectedKeys
+        store.checkpoint()
         store.update(keys) { r in
             if let eventId { r.event = eventId }
             if let shooterId { r.shooter = shooterId }
             for p in personIds where !r.people.contains(p) { r.people.append(p) }
         }
         let names = ([store.event(eventId)?.name, store.shooter(shooterId)?.name] + personIds.map { store.person($0)?.name }).compactMap { $0 }
-        toast("\(keys.count)장 · \(names.isEmpty ? "바뀐 것 없음" : names.joined(separator: ", "))")
+        undoToast("\(keys.count)장 · \(names.isEmpty ? "바뀐 것 없음" : names.joined(separator: ", "))", store)
         selected = []
     }
 
@@ -425,26 +485,29 @@ struct PhotosView: View {
         let allPlanned = !keys.isEmpty && keys.allSatisfy { store.record($0).isPlanned }
         if allPlanned {
             Button("후보에서 빼기", systemImage: "bookmark.slash") {
+                store.checkpoint()
                 store.update(keys) { $0.plannedAt = nil }
-                toast("후보에서 뺐어요 · \(keys.count)장")
+                undoToast("후보에서 뺐어요 · \(keys.count)장", store)
                 selected = []
             }
             Button("대기열 맨 앞으로", systemImage: "arrow.up.to.line") {
+                store.checkpoint()
                 let first = store.catalog.photos.values.compactMap(\.plannedAt).min() ?? Date()
                 for (i, key) in keys.enumerated() {
                     store.update([key]) { $0.plannedAt = first.addingTimeInterval(Double(i - keys.count)) }
                 }
-                toast("\(keys.count)장을 맨 앞으로 옮겼어요")
+                undoToast("\(keys.count)장을 맨 앞으로 옮겼어요", store)
                 selected = []
             }
         } else {
             Button("업로드 후보로 담기", systemImage: "bookmark") {
                 // 고른 순서가 아니라 화면 순서대로 줄을 세운다
+                store.checkpoint()
                 let now = Date.nowSec
                 for (i, key) in keys.enumerated() where store.record(key).plannedAt == nil {
                     store.update([key]) { $0.plannedAt = now.addingTimeInterval(Double(i)) }
                 }
-                toast("업로드 후보에 담았어요 · \(keys.count)장")
+                undoToast("업로드 후보에 담았어요 · \(keys.count)장", store)
                 selected = []
             }
         }
@@ -452,24 +515,28 @@ struct PhotosView: View {
         Button("사용 기록", systemImage: "checkmark.circle") { logging = true }
         Divider()
         Button("사진사 미상으로 표시", systemImage: "questionmark.circle") {
+            store.checkpoint()
             let id = store.unknownShooter()
             store.update(keys) { $0.shooter = id }
-            toast("\(keys.count)장 · 사진사 미상")
+            undoToast("\(keys.count)장 · 사진사 미상", store)
             selected = []
         }
         Button("행사 지정 해제", systemImage: "calendar.badge.minus", role: .destructive) {
+            store.checkpoint()
             store.update(keys) { $0.event = nil }
-            toast("\(keys.count)장 · 해제")
+            undoToast("\(keys.count)장 · 해제", store)
             selected = []
         }
         Button("사진사 지정 해제", systemImage: "person.slash", role: .destructive) {
+            store.checkpoint()
             store.update(keys) { $0.shooter = nil }
-            toast("\(keys.count)장 · 해제")
+            undoToast("\(keys.count)장 · 해제", store)
             selected = []
         }
         Button("퍼슈트 지정 해제", systemImage: "pawprint", role: .destructive) {
+            store.checkpoint()
             store.update(keys) { $0.people = [] }
-            toast("\(keys.count)장 · 해제")
+            undoToast("\(keys.count)장 · 해제", store)
             selected = []
         }
     }
@@ -820,6 +887,20 @@ struct TagApplySheet: View {
                     }
                 }
             }
+        }
+    }
+}
+
+/// 조건이 맞을 때만 검색칸을 단다
+private struct SearchIf: ViewModifier {
+    let on: Bool
+    @Binding var text: String
+
+    func body(content: Content) -> some View {
+        if on {
+            content.searchable(text: $text, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "파일명·카메라·캡션 검색")
+        } else {
+            content
         }
     }
 }

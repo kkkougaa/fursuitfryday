@@ -6,7 +6,16 @@ import UniformTypeIdentifiers
 
 /// 사진 한 장 — 상태, 분류, 사용 이력, 크레딧, 퍼슈트, 태그, 촬영 정보. 아래에 후보 담기와 사용하기.
 struct PhotoView: View {
-    let localId: String
+    /// 지금 보고 있는 사진. 앞뒤로 넘기면 바뀐다.
+    @State private var localId: String
+    /// 그리드에서 열었을 때 그 화면에 놓인 순서. 있으면 좌우로 밀어 앞뒤 사진으로 넘긴다.
+    /// 여는 순간의 목록을 그대로 쥔다 — 미지정만 보다가 하나를 지정해도 "다음" 이 한 장을 건너뛰지 않게.
+    let seq: [String]?
+
+    init(localId: String, seq: [String]? = nil) {
+        _localId = State(initialValue: localId)
+        self.seq = seq.flatMap { $0.count > 1 && $0.contains(localId) ? $0 : nil }
+    }
 
     @EnvironmentObject private var library: PhotoLibrary
     @EnvironmentObject private var store: CatalogStore
@@ -65,18 +74,26 @@ struct PhotoView: View {
                         Thumb(asset: asset, side: max(geo.size.width, lowY), fit: true)
                     }
                 }
+                .id(localId)
+                .transition(.opacity)
                 .frame(width: geo.size.width, height: lowY)
                 .clipped()
                 .overlay { Color.black.opacity(0.5 * open).allowsHitTesting(false) }
+                .overlay { if open < 0.5 { pager } }
                 .contentShape(Rectangle())
-                // 사진을 위로 쓸어 올려도 정보가 열린다
+                // 사진을 위로 쓸어 올려도 정보가 열린다. 옆으로 밀면 앞뒤 사진.
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 24).onEnded { v in
-                        if v.translation.height < -40, abs(v.translation.height) > abs(v.translation.width) { setInfo(true) }
+                        let dx = v.translation.width, dy = v.translation.height
+                        if dy < -40, abs(dy) > abs(dx) { setInfo(true) }
+                        else if abs(dx) > 60, abs(dx) > abs(dy) * 1.5 { step(dx < 0 ? 1 : -1) }
                     }
                 )
 
                 infoSheet(asset, r, height: full - topY, peek: peek, topY: topY, lowY: lowY) {
+                    SectionHead("캡션 초안")
+                    CaptionField(key: key)
+
                     SectionHead("분류")
                     VStack(spacing: 0) {
                         eventMenu(key, asset, event)
@@ -211,7 +228,7 @@ struct PhotoView: View {
             }
             removing = nil
         }
-        .task(id: r.people) {
+        .task(id: [localId] + r.people) {
             // 퍼슈트를 한 명만 태그한 사진들을 본보기로 삼아, 이 사진과 닮은 퍼슈트를 추천한다
             let singles = library.all.compactMap { a -> (key: String, localId: String, suitId: String)? in
                 let k = library.key(for: a)
@@ -223,7 +240,10 @@ struct PhotoView: View {
             suggested = ids.filter { store.person($0) != nil }
             ranked = await SuitMatcher.shared.order(localId: localId)
         }
-        .task { meta = await MetaStore.shared.load(localId) }
+        .task(id: localId) {
+            meta = nil
+            meta = await MetaStore.shared.load(localId)
+        }
     }
 
     // MARK: 정보 시트
@@ -278,6 +298,65 @@ struct PhotoView: View {
                 let from = infoUp ? topY : lowY
                 setInfo(from + v.predictedEndTranslation.height < (topY + lowY) / 2)
             }
+    }
+
+    // MARK: 앞뒤 사진
+
+    private var index: Int? { seq?.firstIndex(of: localId) }
+
+    /// 사진첩에서 사라진 사진은 건너뛴다
+    private func neighbor(_ d: Int) -> String? {
+        guard let seq, let i = index else { return nil }
+        var j = i + d
+        while j >= 0, j < seq.count {
+            if library.byId[seq[j]] != nil { return seq[j] }
+            j += d
+        }
+        return nil
+    }
+
+    private func step(_ d: Int) {
+        guard let to = neighbor(d) else { return }
+        withAnimation(.easeOut(duration: 0.2)) { localId = to }
+    }
+
+    /// 사진 위에 얹는 이전/다음과 "3 / 24"
+    @ViewBuilder
+    private var pager: some View {
+        if let seq, let i = index {
+            VStack {
+                Text("\(i + 1) / \(seq.count)")
+                    .font(.system(size: 13, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
+                    .background(Color.black.opacity(0.45), in: Capsule())
+                    .padding(.top, 10)
+                    .accessibilityLabel("\(seq.count)장 중 \(i + 1)번째")
+                Spacer()
+            }
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .leading) { arrow("chevron.left", "이전 사진", -1) }
+            .overlay(alignment: .trailing) { arrow("chevron.right", "다음 사진", 1) }
+            .sensoryFeedback(.selection, trigger: localId)
+        }
+    }
+
+    private func arrow(_ symbol: String, _ label: String, _ d: Int) -> some View {
+        let can = neighbor(d) != nil
+        return Button { step(d) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(Color.black.opacity(0.35), in: Circle())
+                .padding(.horizontal, 10)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(can ? 1 : 0)
+        .disabled(!can)
+        .accessibilityLabel(label)
     }
 
     private func setInfo(_ up: Bool) {
@@ -437,6 +516,7 @@ struct PhotoView: View {
         case "blog": return "Blog"
         case "linkedin": return "in"
         case "threads": return "@"
+        case "bsky": return "Bs"
         case "etc": return "etc"
         default: return "✓"
         }
@@ -478,15 +558,18 @@ struct UseSheet: View {
     private var eventTag: String? { eventName.map(hashtagify).flatMap { $0.isEmpty ? nil : $0 } }
     private var credit: String? { store.credit(store.record(recordKey).shooter) }
 
-    /// 태그 줄 + (켰으면) 맨 마지막 줄에 사진사
+    /// (적어 뒀으면) 캡션 초안 + 태그 줄 + (켰으면) 맨 마지막 줄에 사진사
     private var caption: String {
+        let draft = (store.record(recordKey).caption ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         var tags = chosen
         if withEvent, let eventTag { tags.append(eventTag) }
         // 복사 템플릿에 넣어 둔 기본 해시태그도 이어 붙인다
         for t in store.catalog.opts.tags where !tags.contains(t) { tags.append(t) }
         var lines = [tags.joined(separator: " ")]
         if withCredit, let credit { lines.append(credit) }
-        return lines.filter { !$0.isEmpty }.joined(separator: "\n")
+        let body = lines.filter { !$0.isEmpty }.joined(separator: "\n")
+        // 멘트와 태그 사이는 한 줄 띄운다 — 작성기에 붙였을 때 멘트가 본문처럼 보이게
+        return [draft, body].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
     private func toggle(_ tag: String) {
@@ -508,6 +591,8 @@ struct UseSheet: View {
             }
             .padding(14)
             .background(Tone.fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+            CaptionField(key: recordKey)
 
             FlowLayout(spacing: 8) {
                 ForEach(Self.choices, id: \.self) { tag in
@@ -535,6 +620,7 @@ struct UseSheet: View {
                 Button("글 복사") {
                     UIPasteboard.general.string = caption
                     copied += 1
+                    PendingPost.remember(recordKey, store: store)
                     toast("글을 복사했어요")
                 }
                 .buttonStyle(FillButtonStyle())
@@ -580,10 +666,13 @@ struct UseSheet: View {
 
     private func record() {
         let value = cleanLink(link)
+        let use = Usage(ch: value.map(channelOf) ?? "", url: value)
         store.update([recordKey]) { r in
-            r.usages.append(Usage(ch: value.map(channelOf) ?? "", url: value))
+            r.usages.append(use)
             r.plannedAt = nil
         }
+        // 기록했으면 돌아와서 링크를 넣으라고 권할 것이 없다 (링크 없이 기록했으면 그 칸을 채우라고 권한다)
+        if value == nil { PendingPost.remember(recordKey, fill: use.id) } else { PendingPost.clear() }
         saved += 1
         toast(value == nil ? "✓ 사용함으로 표시했어요" : "✓ 사용함으로 표시하고 링크를 저장했어요")
     }
@@ -624,6 +713,7 @@ struct UseSheet: View {
                 let type = UTType(filenameExtension: file.pathExtension) ?? .movie
                 UIPasteboard.general.setData(data, forPasteboardType: type.identifier)
                 copied += 1
+                PendingPost.remember(recordKey, store: store)
                 toast("영상을 복사했어요")
             }
             return
@@ -634,11 +724,106 @@ struct UseSheet: View {
             if let image {
                 UIPasteboard.general.image = image
                 copied += 1
+                PendingPost.remember(recordKey, store: store)
                 toast("사진을 복사했어요")
             } else {
                 toast("사진을 가져오지 못했어요 (iCloud 원본)")
             }
         }
+    }
+}
+
+/// 캡션 초안 한 줄. 사진 상세와 사용하기에서 같이 쓴다. 치는 대로 기록에 남는다.
+struct CaptionField: View {
+    let key: String
+    @EnvironmentObject private var store: CatalogStore
+    @State private var text = ""
+
+    var body: some View {
+        TextField("올릴 때 쓸 멘트를 적어두세요", text: $text, axis: .vertical)
+            .font(.system(size: 15))
+            .lineLimit(1...4)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(Tone.fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .onAppear { text = store.record(key).caption ?? "" }
+            .onChange(of: key) { _, k in text = store.record(k).caption ?? "" }
+            .onChange(of: text) { _, now in
+                let value = now.trimmingCharacters(in: .whitespacesAndNewlines)
+                let saved = store.record(key).caption ?? ""
+                guard value != saved else { return }
+                store.update([key]) { $0.caption = value.isEmpty ? nil : value }
+            }
+            .accessibilityLabel("캡션 초안")
+    }
+}
+
+/// 사용하기에서 복사(또는 공유)한 사진. SNS 앱에서 올리고 "링크 복사" 한 뒤 돌아오면
+/// 위의 띠가 이 사진에 링크를 기록하라고 권한다(ClipboardBanner). 앱이 내려가도 이어지게 기기에 둔다.
+enum PendingPost {
+    private static let keyKey = "fff.pending.key"
+    private static let atKey = "fff.pending.at"
+    private static let countKey = "fff.pending.count"
+    private static let fillKey = "fff.pending.fill"
+    /// 복사 직후 앱을 한 번 오가는 것으로는 띄우지 않고, 너무 오래 지났으면 다른 일로 돌아온 것으로 본다
+    static let minAge: TimeInterval = 6
+    static let maxAge: TimeInterval = 45 * 60
+
+    /// 복사했다 — 지금 사용 이력 개수를 적어 두고, 늘었으면(기록했으면) 더 권하지 않는다
+    @MainActor
+    static func remember(_ key: String, store: CatalogStore) {
+        save(key, count: store.record(key).usages.count, fill: nil)
+    }
+
+    /// 링크 없이 사용 기록을 남겼다 — 그 칸을 채우라고 권한다
+    static func remember(_ key: String, fill usageId: String) { save(key, count: nil, fill: usageId) }
+
+    private static func save(_ key: String, count: Int?, fill: String?) {
+        let d = UserDefaults.standard
+        d.set(key, forKey: keyKey)
+        d.set(Date().timeIntervalSince1970, forKey: atKey)
+        if let count { d.set(count, forKey: countKey) } else { d.removeObject(forKey: countKey) }
+        if let fill { d.set(fill, forKey: fillKey) } else { d.removeObject(forKey: fillKey) }
+    }
+
+    static func clear() {
+        for k in [keyKey, atKey, countKey, fillKey] { UserDefaults.standard.removeObject(forKey: k) }
+    }
+
+    /// 지금 권할 사진 기록 키. 없으면 nil.
+    @MainActor
+    static func current(_ store: CatalogStore) -> String? {
+        let d = UserDefaults.standard
+        guard let key = d.string(forKey: keyKey) else { return nil }
+        let age = Date().timeIntervalSince1970 - d.double(forKey: atKey)
+        if age > maxAge { clear(); return nil }
+        guard age >= minAge else { return nil }
+        let r = store.record(key)
+        if let fill = d.string(forKey: fillKey) {
+            // 링크 없이 남긴 그 기록이 아직 비어 있을 때만
+            guard r.usages.contains(where: { $0.id == fill && $0.url == nil }) else { clear(); return nil }
+        } else if r.usages.count > d.integer(forKey: countKey) {
+            clear(); return nil
+        }
+        return key
+    }
+
+    /// 붙여넣은 링크를 기록한다
+    @MainActor
+    static func record(_ link: String, store: CatalogStore) -> Bool {
+        guard let key = current(store), let value = cleanLink(link) else { return false }
+        let fill = UserDefaults.standard.string(forKey: fillKey)
+        store.update([key]) { r in
+            if let fill, let i = r.usages.firstIndex(where: { $0.id == fill }) {
+                r.usages[i].url = value
+                r.usages[i].ch = channelOf(value)
+            } else {
+                r.usages.append(Usage(ch: channelOf(value), url: value))
+            }
+            r.plannedAt = nil
+        }
+        clear()
+        return true
     }
 }
 

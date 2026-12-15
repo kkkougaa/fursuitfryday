@@ -430,10 +430,11 @@ struct EventDetailView: View {
                      : "이 행사로 분류된 사진 \(photos.count)장이 행사 미지정으로 돌아갑니다. 사진과 사용 이력은 지워지지 않습니다.",
                  action: "삭제", isPresented: $deleting) {
             // 사진은 지우지 않고 행사만 뗀다
+            store.checkpoint()
             store.update(photos.map { library.key(for: $0) }) { $0.event = nil }
             store.edit { $0.events.removeAll { $0.id == e.id } }
             store.markDeleted("events", e.id)
-            toast("일정을 삭제했어요")
+            undoToast("일정을 삭제했어요", store)
             dismiss()
         }
         .onChange(of: logoItem) { _, item in
@@ -583,8 +584,9 @@ struct EventDetailView: View {
             let rest = photos.filter { !record($0).people.contains(only.personId) }
             if !rest.isEmpty {
                 Button("남은 \(rest.count)장 모두 \"\(only.name)\"") {
+                    store.checkpoint()
                     store.update(rest.map { library.key(for: $0) }) { $0.people.append(only.personId) }
-                    toast("\"\(only.name)\" · \(rest.count)장 지정했어요")
+                    undoToast("\"\(only.name)\" · \(rest.count)장 지정했어요", store)
                 }
                 .buttonStyle(FillButtonStyle())
             }
@@ -593,6 +595,7 @@ struct EventDetailView: View {
 
     private func finish(_ job: Review, _ chosen: [PHAsset]) {
         let keys = chosen.map { library.key(for: $0) }
+        store.checkpoint()
         if let shooterId = job.shooterId {
             store.update(keys) { $0.shooter = shooterId }
         }
@@ -603,7 +606,7 @@ struct EventDetailView: View {
             store.update(keys) { if !$0.people.contains(personId) { $0.people.append(personId) } }
             store.update(off.filter { store.record($0).people.contains(personId) }) { $0.people.removeAll { $0 == personId } }
         }
-        toast("\"\(job.title)\" · \(chosen.count)장 지정했어요")
+        undoToast("\"\(job.title)\" · \(chosen.count)장 지정했어요", store)
     }
 }
 

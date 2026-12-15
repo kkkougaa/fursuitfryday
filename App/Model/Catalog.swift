@@ -27,6 +27,8 @@ struct PhotoRecord: Codable, Hashable {
     var usages: [Usage] = []
     /// 업로드 후보로 담은 시각. 대기열 순서가 된다.
     var plannedAt: Date?
+    /// 올릴 때 쓸 멘트 초안. 사용하기에서 태그·크레딧 앞에 붙는다. 옛 기록 파일에 없는 키라 옵셔널.
+    var caption: String?
     var updatedAt = Date.nowSec
 
     var isUsed: Bool { !usages.isEmpty }
@@ -224,6 +226,7 @@ func channelOf(_ url: String) -> String {
     if u.contains("x.com") || u.contains("twitter.com") { return "x" }
     if u.contains("blog.naver") || u.contains("tistory") || u.contains("brunch.co") || u.contains("velog.io") { return "blog" }
     if u.contains("linkedin.com") { return "linkedin" }
+    if u.contains("bsky.app") { return "bsky" }
     return "etc"
 }
 
@@ -234,6 +237,7 @@ func channelName(_ ch: String) -> String {
     case "blog": return "블로그"
     case "linkedin": return "링크드인"
     case "threads": return "스레드"
+    case "bsky": return "블루스카이"
     default: return "기타"
     }
 }
@@ -295,6 +299,35 @@ final class CatalogStore: ObservableObject {
     }
 
     func record(_ key: String) -> PhotoRecord { catalog.photos[key] ?? PhotoRecord() }
+
+    // MARK: 되돌리기
+
+    /// 일괄 지정·행사 삭제처럼 한 번에 여러 장이 바뀌는 일 직전에 기록을 통째로 찍어 둔다.
+    /// 두 단계까지만 — 토스트가 떠 있는 몇 초 안에 "잘못 눌렀다" 를 되돌리는 용도다.
+    /// 다른 기록 파일을 합치면(가져오기) 찍어 둔 것으로 돌아가면 안 되므로 버린다.
+    private var undoStack: [Catalog] = []
+    var canUndo: Bool { !undoStack.isEmpty }
+
+    func checkpoint() {
+        undoStack.append(catalog)
+        if undoStack.count > 2 { undoStack.removeFirst() }
+    }
+
+    @discardableResult
+    func undo() -> Bool {
+        guard var back = undoStack.popLast() else { return false }
+        // 되돌린 사진은 지금 고친 것으로 친다 — 그래야 다른 기록 파일과 합칠 때 잘못 누른 쪽이 이기지 않는다
+        let now = Date.nowSec
+        for (key, r) in catalog.photos where back.photos[key] != r {
+            var old = back.photos[key] ?? PhotoRecord()
+            old.updatedAt = now
+            back.photos[key] = old
+        }
+        catalog = back
+        Accent.apply(catalog.opts)
+        touch()
+        return true
+    }
 
     func update(_ keys: [String], _ change: (inout PhotoRecord) -> Void) {
         guard !keys.isEmpty else { return }
@@ -434,12 +467,14 @@ final class CatalogStore: ObservableObject {
 
     /// 내보내 둔 기록 파일을 지금 기록과 합친다
     func importNative(_ other: Catalog) {
+        undoStack = []
         edit { $0 = Catalog.merge($0, other) }
     }
 
     /// 합친 결과로 통째로 바꾼다
     func replace(with merged: Catalog) {
         guard merged != catalog else { return }
+        undoStack = []
         catalog = merged
         Accent.apply(catalog.opts)
         scheduleSave()

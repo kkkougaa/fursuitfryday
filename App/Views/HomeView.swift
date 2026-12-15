@@ -611,6 +611,8 @@ struct HomeView: View {
     }
 
     private func accept(_ s: Suggestion, _ chosen: [PHAsset]) {
+        if case .newEvent = s.kind { return }
+        store.checkpoint()
         // 빈 칸만 채운다
         var keys = chosen.map { library.key(for: $0) }
         switch s.kind {
@@ -634,7 +636,7 @@ struct HomeView: View {
         let gone = s.isNear ? s.refusals(library, except: Set(chosen.map(\.localIdentifier))) : [s.id]
         store.edit { c in c.dismissed += gone.filter { !c.dismissed.contains($0) } }
         let out = s.assets.count - chosen.count
-        toast(out > 0 ? "\(keys.count)장 적용 · \(out)장 제외" : "\(keys.count)장에 적용했어요")
+        undoToast(out > 0 ? "\(keys.count)장 적용 · \(out)장 제외" : "\(keys.count)장에 적용했어요", store)
     }
 
     // MARK: 퍼슈트 묶음 제안
@@ -700,6 +702,7 @@ struct HomeView: View {
 
     private func acceptSuit(_ g: SuitGroup, _ chosen: [PHAsset]) {
         let picked = Set(chosen.map(\.localIdentifier))
+        store.checkpoint()
         store.update(chosen.map { library.key(for: $0) }) { if !$0.people.contains(g.id) { $0.people.append(g.id) } }
         // 뺀 사진은 "아니야"로 기억한다
         let refused = g.assets.filter { !picked.contains($0.localIdentifier) }.map { (localId: $0.localIdentifier, key: library.key(for: $0)) }
@@ -707,7 +710,7 @@ struct HomeView: View {
         Task {
             for p in refused { await SuitMatcher.shared.reject(localId: p.localId, key: p.key, suitId: g.id) }
         }
-        toast("\(store.person(g.id)?.name ?? "") · \(chosen.count)장")
+        undoToast("\(store.person(g.id)?.name ?? "") · \(chosen.count)장", store)
     }
 
     // MARK: 목록
@@ -949,9 +952,10 @@ struct NewEventSheet: View {
     private func assign(_ eventId: String, _ label: String) {
         // 빈 칸만 채운다
         let keys = assets.map { library.key(for: $0) }.filter { store.record($0).event == nil }
+        store.checkpoint()
         store.update(keys) { $0.event = eventId }
         done()
-        toast("\(label) · \(keys.count)장")
+        undoToast("\(label) · \(keys.count)장", store)
         dismiss()
     }
 }
@@ -1062,10 +1066,11 @@ struct EventContextMenu: ViewModifier {
                      action: "삭제", isPresented: $deleting) {
                 // 일정 상세의 삭제와 똑같이: 사진은 지우지 않고 행사만 뗀다
                 let photos = library.assets(event: event.id)
+                store.checkpoint()
                 store.update(photos.map { library.key(for: $0) }) { $0.event = nil }
                 store.edit { $0.events.removeAll { $0.id == event.id } }
                 store.markDeleted("events", event.id)
-                toast("행사를 삭제했어요")
+                undoToast("행사를 삭제했어요", store)
             }
             .alert("행사 이름", isPresented: $renaming) {
                 TextField("행사 이름", text: $name)
