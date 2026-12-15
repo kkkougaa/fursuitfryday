@@ -35,9 +35,6 @@ struct PhotoView: View {
     @State private var infoUp = false
     /// 화면에 들어오면 시트가 아래에서 올라온다
     @State private var appeared = false
-    /// 손가락으로 끄는 만큼. 놓으면 스프링으로 제자리(접힘/펼침)에 붙는다.
-    @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.38, bounce: 0.1)))
-    private var drag: CGFloat = 0
 
     var body: some View {
         if let asset = library.byId[localId] {
@@ -60,9 +57,6 @@ struct PhotoView: View {
             // 펼치면 사진 윗부분이 조금 남게
             let topY = min(150, full * 0.22)
             let lowY = max(topY + 1, full - peek)
-            let rest = appeared ? (infoUp ? topY : lowY) : full
-            let y = min(max(rest + drag, topY - 24), full)
-            let open = min(max((lowY - y) / (lowY - topY), 0), 1)
 
             ZStack(alignment: .top) {
                 Color.black
@@ -78,8 +72,7 @@ struct PhotoView: View {
                 .transition(.opacity)
                 .frame(width: geo.size.width, height: lowY)
                 .clipped()
-                .overlay { Color.black.opacity(0.5 * open).allowsHitTesting(false) }
-                .overlay { if open < 0.5 { pager } }
+                .overlay { if !infoUp { pager } }
                 .contentShape(Rectangle())
                 // 사진을 위로 쓸어 올려도 정보가 열린다. 옆으로 밀면 앞뒤 사진.
                 .simultaneousGesture(
@@ -90,7 +83,10 @@ struct PhotoView: View {
                     }
                 )
 
-                infoSheet(asset, r, height: full - topY, peek: peek, topY: topY, lowY: lowY) {
+                // 끄는 동안에는 이 시트만 다시 그린다 — 화면 전체를 프레임마다 다시 계산하면 버벅인다
+                InfoSheetHost(up: $infoUp, appeared: appeared, topY: topY, lowY: lowY, full: full, peek: peek) {
+                    infoHeader(asset, r)
+                } content: {
                     SectionHead("캡션 초안")
                     CaptionField(key: key)
 
@@ -162,7 +158,6 @@ struct PhotoView: View {
                     .padding(.vertical, 6)
                     .background(Tone.fill, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
-                .offset(y: y)
             }
             .frame(width: geo.size.width, height: full)
             .clipped()
@@ -248,56 +243,18 @@ struct PhotoView: View {
 
     // MARK: 정보 시트
 
-    /// 아래에서 올라오는 정보 시트. 접혀 있으면 손잡이·날짜·상태만, 끌어 올리면 나머지가 펼쳐진다.
-    private func infoSheet<C: View>(_ asset: PHAsset, _ r: PhotoRecord, height: CGFloat, peek: CGFloat,
-                                    topY: CGFloat, lowY: CGFloat, @ViewBuilder content: () -> C) -> some View {
-        VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                Capsule()
-                    .fill(Tone.g400.opacity(0.6))
-                    .frame(width: 40, height: 5)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 10)
-                if let shot = asset.creationDate {
-                    Text("\(DateTracker.text(shot)) · \(shot.formatted(date: .omitted, time: .shortened))")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(Tone.g900)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        .padding(.top, 12)
-                }
-                statePill(r).padding(.top, 8)
-            }
-            .padding(.horizontal, 20)
-            .frame(maxWidth: .infinity, minHeight: peek, maxHeight: peek, alignment: .topLeading)
-            .contentShape(Rectangle())
-            .onTapGesture { setInfo(!infoUp) }
-            .gesture(sheetDrag(topY: topY, lowY: lowY))
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint(infoUp ? "사진 정보 접기" : "사진 정보 펼치기")
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 4) { content() }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 24)
-            }
-            .scrollDisabled(!infoUp)
-            .scrollIndicators(.hidden)
+    /// 시트 머리 — 접혀 있어도 보이는 날짜·상태
+    @ViewBuilder
+    private func infoHeader(_ asset: PHAsset, _ r: PhotoRecord) -> some View {
+        if let shot = asset.creationDate {
+            Text("\(DateTracker.text(shot)) · \(shot.formatted(date: .omitted, time: .shortened))")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(Tone.g900)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.top, 12)
         }
-        .frame(height: height, alignment: .top)
-        .background(Tone.bg, in: UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous))
-        .shadow(color: .black.opacity(0.22), radius: 18, y: -2)
-    }
-
-    private func sheetDrag(topY: CGFloat, lowY: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 4)
-            .updating($drag) { v, state, _ in state = v.translation.height }
-            .onEnded { v in
-                // 손을 놓을 때의 기세까지 보고 가까운 쪽에 붙인다
-                let from = infoUp ? topY : lowY
-                setInfo(from + v.predictedEndTranslation.height < (topY + lowY) / 2)
-            }
+        statePill(r).padding(.top, 8)
     }
 
     // MARK: 앞뒤 사진
@@ -730,6 +687,101 @@ struct UseSheet: View {
                 toast("사진을 가져오지 못했어요 (iCloud 원본)")
             }
         }
+    }
+}
+
+/// 사진 상세의 아래 정보 시트. 접혀 있으면 머리만, 끌어 올리면 나머지가 펼쳐진다 (구글 포토 사진 정보처럼).
+///
+/// 끄는 값(drag)을 여기서만 들고 있는다. 예전에는 사진 화면 전체가 들고 있어서, 손가락이 움직일 때마다
+/// 행사 목록 정렬·사용 이력·퍼슈트까지 화면 전체를 다시 계산해 버벅였다.
+/// 그림자는 배경 모양에만 준다 — 시트 전체에 주면 안의 글자·줄 하나하나에 그림자가 생기고, 끄는 동안 그걸 매번 다시 그린다.
+private struct InfoSheetHost<Header: View, Content: View>: View {
+    @Binding var up: Bool
+    let appeared: Bool
+    let topY: CGFloat
+    let lowY: CGFloat
+    let full: CGFloat
+    let peek: CGFloat
+    let header: Header
+    let content: Content
+
+    /// 손가락으로 끄는 만큼. 놓으면 스프링으로 제자리(접힘/펼침)에 붙는다.
+    @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.38, bounce: 0.1)))
+    private var drag: CGFloat = 0
+
+    init(up: Binding<Bool>, appeared: Bool, topY: CGFloat, lowY: CGFloat, full: CGFloat, peek: CGFloat,
+         @ViewBuilder header: () -> Header, @ViewBuilder content: () -> Content) {
+        _up = up
+        self.appeared = appeared
+        self.topY = topY
+        self.lowY = lowY
+        self.full = full
+        self.peek = peek
+        self.header = header()
+        self.content = content()
+    }
+
+    var body: some View {
+        let rest = appeared ? (up ? topY : lowY) : full
+        let y = min(max(rest + drag, topY - 24), full)
+        let open = min(max((lowY - y) / (lowY - topY), 0), 1)
+        ZStack(alignment: .top) {
+            // 올라올수록 사진을 어둡게
+            Color.black.opacity(0.5 * open)
+                .frame(height: lowY)
+                .allowsHitTesting(false)
+            sheet.offset(y: y)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var sheet: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Capsule()
+                    .fill(Tone.g400.opacity(0.6))
+                    .frame(width: 40, height: 5)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 10)
+                header
+            }
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity, minHeight: peek, maxHeight: peek, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .onTapGesture { set(!up) }
+            .gesture(dragGesture)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint(up ? "사진 정보 접기" : "사진 정보 펼치기")
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) { content }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 24)
+            }
+            .scrollDisabled(!up)
+            .scrollIndicators(.hidden)
+        }
+        .frame(height: full - topY, alignment: .top)
+        .background {
+            UnevenRoundedRectangle(topLeadingRadius: 28, topTrailingRadius: 28, style: .continuous)
+                .fill(Tone.bg)
+                .shadow(color: .black.opacity(0.16), radius: 12, y: -2)
+        }
+    }
+
+    private var dragGesture: some Gesture {
+        DragGesture(minimumDistance: 4)
+            .updating($drag) { v, state, _ in state = v.translation.height }
+            .onEnded { v in
+                // 손을 놓을 때의 기세까지 보고 가까운 쪽에 붙인다
+                let from = up ? topY : lowY
+                set(from + v.predictedEndTranslation.height < (topY + lowY) / 2)
+            }
+    }
+
+    private func set(_ value: Bool) {
+        withAnimation(.spring(duration: 0.38, bounce: 0.1)) { up = value }
     }
 }
 
