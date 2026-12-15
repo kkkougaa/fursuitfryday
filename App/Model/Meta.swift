@@ -124,6 +124,16 @@ struct PhotoMeta: Codable, Hashable {
     var lens: String?
     var exposure: String?
     var iso: Int?
+    /// 사진에 적힌 촬영 시각 (EXIF DateTimeOriginal, 시간대 없음) — "2026-05-22 16:11"
+    /// 사진첩의 날짜(creationDate)는 저장·가져온 시각일 때가 많아서 이것과 다르다.
+    var shot: String?
+    /// 촬영 시각까지 찾아봤는지. 그 전에 읽어 둔 기록은 nil 이라 한 번 다시 읽는다.
+    var dated: Bool?
+
+    /// 촬영 날짜만 — "2026-05-22"
+    var shotDay: String? { shot.map { String($0.prefix(10)) } }
+    /// 촬영 시각만 — "16:11"
+    var shotTime: String? { shot.flatMap { $0.count >= 16 ? String($0.suffix(5)) : nil } }
 }
 
 private final class DataBox: @unchecked Sendable {
@@ -213,7 +223,7 @@ final class MetaStore: ObservableObject {
 
     /// 사진 한 장은 필요하면 내려받아서라도 읽는다
     func load(_ localId: String) async -> PhotoMeta? {
-        if let m = metas[localId], m != PhotoMeta() { return m }
+        if let m = metas[localId], m != PhotoMeta(), m.dated != nil { return m }
         let m = await Task.detached(priority: .userInitiated) { Self.read(localId, network: true) }.value
         if let m { merge([localId: m]) }
         return m
@@ -225,6 +235,16 @@ final class MetaStore: ObservableObject {
             if let data = try? JSONEncoder().encode(metas) { try? data.write(to: url, options: .atomic) }
         }
         if done { sweeping = false }
+    }
+
+    /// "2026:05:22 16:11:52" → "2026-05-22 16:11". 0000:00:00 같은 빈 값은 nil.
+    nonisolated static func exifTime(_ raw: String) -> String? {
+        let s = raw.trimmingCharacters(in: .whitespaces)
+        let c = Array(s)
+        guard c.count >= 16, c[4] == ":", c[7] == ":" else { return nil }
+        let day = String(c[0..<10]).replacingOccurrences(of: ":", with: "-")
+        guard let year = Int(day.prefix(4)), year > 1900, Day.utc(day) != nil else { return nil }
+        return day + " " + String(c[11..<16])
     }
 
     nonisolated private static func read(_ localId: String, network: Bool) -> PhotoMeta? {
@@ -253,6 +273,10 @@ final class MetaStore: ObservableObject {
         if let f = exif[kCGImagePropertyExifFNumber] as? Double { parts.append("f/" + String(format: "%g", f)) }
         meta.exposure = parts.isEmpty ? nil : parts.joined(separator: " · ")
         meta.iso = (exif[kCGImagePropertyExifISOSpeedRatings] as? [Int])?.first
+        // 찍은 시각. TIFF 의 DateTime 은 편집·저장한 시각일 수 있어서 쓰지 않는다.
+        let raw = (exif[kCGImagePropertyExifDateTimeOriginal] as? String) ?? (exif[kCGImagePropertyExifDateTimeDigitized] as? String)
+        meta.shot = raw.flatMap(Self.exifTime)
+        meta.dated = true
         return meta
     }
 }

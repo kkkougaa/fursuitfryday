@@ -31,6 +31,8 @@ struct PhotoView: View {
     /// 이 사진과 닮은 순서 — 퍼슈트 고르는 목록을 이 순서로 세운다
     @State private var ranked: [String] = []
     @State private var meta: PhotoMeta?
+    /// 촬영 정보를 읽어 봤는지 (없을 수도 있다)
+    @State private var metaRead = false
     /// 정보 시트를 끝까지 올렸는지. 처음엔 날짜만 보이게 아래에 걸쳐 둔다.
     @State private var infoUp = false
     /// 화면에 들어오면 시트가 아래에서 올라온다
@@ -85,7 +87,7 @@ struct PhotoView: View {
 
                 // 끄는 동안에는 이 시트만 다시 그린다 — 화면 전체를 프레임마다 다시 계산하면 버벅인다
                 InfoSheetHost(up: $infoUp, appeared: appeared, topY: topY, lowY: lowY, full: full, peek: peek) {
-                    infoHeader(asset, r)
+                    infoHeader(r, event)
                 } content: {
                     SectionHead("캡션 초안")
                     CaptionField(key: key)
@@ -148,7 +150,8 @@ struct PhotoView: View {
 
                     SectionHead("촬영 정보")
                     VStack(spacing: 0) {
-                        info("촬영시각", asset.creationDate?.formatted(date: .numeric, time: .shortened))
+                        // 사진에 적힌 촬영 시각이 없으면(또는 행사 날짜와 안 맞으면) 줄을 아예 뺀다
+                        if let shot = shotAt(event) { info("촬영시각", Day.dotted(shot.day) + " " + shot.time) }
                         info("카메라", meta?.camera)
                         info("렌즈", meta?.lens)
                         info("노출", [meta?.exposure, meta?.iso.map { "ISO \($0)" }].compactMap { $0 }.joined(separator: " · "))
@@ -205,7 +208,7 @@ struct PhotoView: View {
         .namePrompt("새 행사", placeholder: "예: 케이퍼리 2026", isPresented: $addingEvent) { name in
             // 찍은 날을 행사 날짜로 잡는다
             var e = EventRecord(name: String(name.prefix(60)))
-            e.date = asset.creationDate.map(Day.string)
+            e.date = meta?.shotDay ?? asset.creationDate.map(Day.string)
             store.addEvent(e)
             store.update([key]) { $0.event = e.id }
         }
@@ -237,17 +240,41 @@ struct PhotoView: View {
         }
         .task(id: localId) {
             meta = nil
+            metaRead = false
             meta = await MetaStore.shared.load(localId)
+            metaRead = true
         }
     }
 
     // MARK: 정보 시트
 
+    /// 사진에 적힌 촬영 시각. 사진첩 날짜(creationDate)는 저장·가져온 시각이라 쓰지 않는다.
+    /// 행사에 붙은 사진인데 그 행사 날짜(시작~끝)와 다르면 저장한 날짜가 들어간 것으로 보고 없는 걸로 친다.
+    private func shotAt(_ event: EventRecord?) -> (day: String, time: String)? {
+        guard let day = meta?.shotDay, let time = meta?.shotTime else { return nil }
+        if let start = event?.date {
+            let end = event?.endDate ?? start
+            guard day >= start, day <= max(start, end) else { return nil }
+        }
+        return (day, time)
+    }
+
+    /// 시트 머리에 적을 날짜. 촬영 시각이 있으면 날짜·시각, 없으면 행사 날짜만, 둘 다 없으면 안 적는다.
+    private func headerDate(_ event: EventRecord?) -> String? {
+        if let shot = shotAt(event) { return "\(DateTracker.text(Day.local(shot.day))) · \(shot.time)" }
+        // 촬영 정보를 읽기 전에는 행사 날짜를 먼저 띄웠다가 바뀌지 않게 기다린다
+        guard metaRead, let start = event?.date else { return nil }
+        if let end = event?.endDate, end != start {
+            return "\(DateTracker.text(Day.local(start))) ~ \(Day.short(end))"
+        }
+        return DateTracker.text(Day.local(start))
+    }
+
     /// 시트 머리 — 접혀 있어도 보이는 날짜·상태
     @ViewBuilder
-    private func infoHeader(_ asset: PHAsset, _ r: PhotoRecord) -> some View {
-        if let shot = asset.creationDate {
-            Text("\(DateTracker.text(shot)) · \(shot.formatted(date: .omitted, time: .shortened))")
+    private func infoHeader(_ r: PhotoRecord, _ event: EventRecord?) -> some View {
+        if let text = headerDate(event) {
+            Text(text)
                 .font(.system(size: 20, weight: .bold))
                 .foregroundStyle(Tone.g900)
                 .lineLimit(1)
@@ -331,7 +358,7 @@ struct PhotoView: View {
 
     private func eventMenu(_ key: String, _ asset: PHAsset, _ event: EventRecord?) -> some View {
         // 찍은 날과 가까운 행사가 위에 온다
-        let day = asset.creationDate.map(Day.string) ?? Day.today
+        let day = meta?.shotDay ?? asset.creationDate.map(Day.string) ?? Day.today
         let sorted = store.catalog.events.sorted {
             abs($0.date.flatMap { Day.diff($0, day) } ?? 9999) < abs($1.date.flatMap { Day.diff($0, day) } ?? 9999)
         }
