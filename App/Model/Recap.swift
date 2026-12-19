@@ -1,5 +1,6 @@
 import Foundation
 import Photos
+import SwiftUI
 
 /// 연말 결산 — 달마다 행사 하나와 대표 사진 한 장, 그리고 "올해의 한 장".
 /// 고르지 않은 달은 그 달에 사진이 제일 많은 행사(클로즈드 제외)로 자동으로 채운다.

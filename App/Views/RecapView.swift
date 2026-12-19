@@ -173,12 +173,6 @@ struct RecapMonthSheet: View {
     @State private var photo: String?
     @State private var hideName = false
     @State private var scope = 0
-
-    private struct Item: Identifiable {
-        let asset: PHAsset
-        let label: String?
-        var id: String { (label ?? "") + "|" + asset.localIdentifier }
-    }
     @State private var ready = false
 
     var body: some View {
@@ -320,6 +314,11 @@ struct RecapHeroSheet: View {
     @EnvironmentObject private var store: CatalogStore
     @Environment(\.dismiss) private var dismiss
     @State private var scope = 0
+    private struct Item: Identifiable {
+        let asset: PHAsset
+        let label: String?
+        var id: String { (label ?? "") + "|" + asset.localIdentifier }
+    }
 
     var body: some View {
         let current = store.catalog.recaps?[String(year)]?.hero
