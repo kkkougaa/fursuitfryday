@@ -56,7 +56,7 @@ struct RecapCardView: View {
                 Toggle(isOn: Binding(get: { recap.credits ?? true }, set: { v in store.updateRecap(year) { $0.credits = v } })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("찍어 준 사람 적기").font(.system(size: 15, weight: .bold)).foregroundStyle(Tone.g900)
-                        Text("사진 귀퉁이에 작고 흐리게 들어가요").font(.system(size: 12)).foregroundStyle(Tone.g600)
+                        Text("사진 오른쪽 아래에 아이디로 작게 들어가요").font(.system(size: 12)).foregroundStyle(Tone.g600)
                     }
                 }
                 .tint(Tone.blue)
@@ -152,9 +152,11 @@ struct RecapCardView: View {
                          credits: credits, heroCredit: showCredits ? hero.flatMap { credit($0.0) } : nil)
     }
 
-    /// 사진을 찍어 준 사람 이름 (모르는 사람이면 없음)
+    /// 사진을 찍어 준 사람 — 아이디(@x)가 있으면 아이디, 없으면 이름 (모르는 사람이면 없음)
     private func credit(_ asset: PHAsset) -> String? {
         guard let s = store.shooter(store.record(library.key(for: asset)).shooter), !s.unknown else { return nil }
+        let x = (s.x ?? "").trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "@"))
+        if !x.isEmpty { return "@" + x }
         let n = s.name.trimmingCharacters(in: .whitespaces)
         return n.isEmpty ? nil : n
     }
@@ -344,7 +346,12 @@ struct RecapCard: View {
                 ForEach(slots) { s in
                     VStack(alignment: .leading, spacing: 10) {
                         tile(s, Self.tileSize(.center)).overlay(alignment: .topLeading) { monthBadge(s) }
-                        label(s).frame(width: Self.tileW, height: 22, alignment: .leading)
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            label(s).layoutPriority(1)
+                            Spacer(minLength: 6)
+                            tileCredit(s)
+                        }
+                        .frame(width: Self.tileW, height: 22, alignment: .leading)
                     }
                 }
             }
@@ -380,7 +387,9 @@ struct RecapCard: View {
                         }
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text("\(s.month)월").font(f(15, .bold))
-                            label(s, size: 15, color: muted)
+                            label(s, size: 15, color: muted).layoutPriority(1)
+                            Spacer(minLength: 6)
+                            tileCredit(s)
                         }
                         .frame(width: Self.tileW, height: 22, alignment: .leading)
                     }
@@ -414,11 +423,9 @@ struct RecapCard: View {
                 .padding(.horizontal, Self.side)
                 .padding(.bottom, 26)
             }
-            .overlay(alignment: .topTrailing) {
-                if let heroCredit { credit(heroCredit, size: 17).padding(.top, 28).padding(.trailing, Self.side) }
-            }
             .frame(width: Self.size.width, height: 560)
             .clipped()
+            .overlay(alignment: .bottomTrailing) { heroCreditBelow(trailing: Self.side) }
             LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
                 ForEach(slots) { s in
                     VStack(alignment: .leading, spacing: 10) {
@@ -461,20 +468,29 @@ struct RecapCard: View {
             }
         }
         .frame(width: size.width, height: size.height)
-        .overlay(alignment: .bottomTrailing) {
-            if let heroCredit { credit(heroCredit, size: 16).padding(.trailing, 22).padding(.bottom, 22) }
-        }
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(alignment: .bottomTrailing) { heroCreditBelow(trailing: 0) }
     }
 
-    /// 찍어 준 사람 — 작고 흐리게
-    private func credit(_ name: String, size: CGFloat) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: "camera").font(.system(size: size - 3, weight: .regular))
-            Text(name).font(f(size, .medium)).lineLimit(1)
+    /// 찍어 준 사람 — 사진 오른쪽 아래 바깥에 작고 흐리게
+    private func credit(_ text: String, size: CGFloat) -> some View {
+        Text(text).font(f(size)).foregroundStyle(faint).lineLimit(1).truncationMode(.tail)
+    }
+
+    @ViewBuilder
+    private func tileCredit(_ s: RecapSlot) -> some View {
+        if let n = credits[s.month], tiles[s.month] != nil { credit(n, size: 12) }
+    }
+
+    /// 큰 사진 아래 오른쪽 바깥에 붙인다 (자리를 차지하지 않게 겹쳐 그린다)
+    private func heroCreditBelow(trailing: CGFloat) -> some View {
+        Group {
+            if let heroCredit {
+                credit(heroCredit, size: 14)
+                    .alignmentGuide(.bottom) { $0[.top] - 8 }
+                    .padding(.trailing, trailing)
+            }
         }
-        .foregroundStyle(.white.opacity(0.78))
-        .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
     }
 
     @ViewBuilder
@@ -494,11 +510,6 @@ struct RecapCard: View {
             }
         }
         .frame(width: size.width, height: size.height)
-        .overlay(alignment: .bottomTrailing) {
-            if let n = credits[s.month], tiles[s.month] != nil {
-                credit(n, size: 12).frame(maxWidth: size.width - 20, alignment: .trailing).padding(.trailing, 9).padding(.bottom, 8)
-            }
-        }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
@@ -511,7 +522,11 @@ struct RecapCard: View {
 
     private func twoLine(_ s: RecapSlot) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("\(s.month)월").font(f(13, .semibold)).foregroundStyle(muted)
+            HStack(spacing: 6) {
+                Text("\(s.month)월").font(f(13, .semibold)).foregroundStyle(muted)
+                Spacer(minLength: 6)
+                tileCredit(s)
+            }
             label(s)
         }
         .frame(width: Self.tileW, height: 40, alignment: .topLeading)
