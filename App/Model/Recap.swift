@@ -19,6 +19,32 @@ struct Recap: Codable, Hashable {
     var crops: [String: RecapCrop]?
     /// 찍어 준 사람 이름을 사진 귀퉁이에 작게 (없으면 켬)
     var credits: Bool?
+    /// "올해의 한 장" 글자 자리 — RecapLabelPos 의 rawValue. 없으면 왼쪽 아래.
+    var heroLabel: String?
+}
+
+/// "올해의 한 장" 글자를 둘 자리
+enum RecapLabelPos: String, CaseIterable {
+    case bottomLeading, bottomTrailing, topLeading, topTrailing, hidden
+
+    var title: String {
+        switch self {
+        case .bottomLeading: "왼쪽 아래"
+        case .bottomTrailing: "오른쪽 아래"
+        case .topLeading: "왼쪽 위"
+        case .topTrailing: "오른쪽 위"
+        case .hidden: "안 넣기"
+        }
+    }
+
+    var alignment: Alignment {
+        switch self {
+        case .bottomLeading, .hidden: .bottomLeading
+        case .bottomTrailing: .bottomTrailing
+        case .topLeading: .topLeading
+        case .topTrailing: .topTrailing
+        }
+    }
 }
 
 /// 칸 안에서 보여 줄 사진의 가운데 (사진 안 비율 0…1) 와 확대 배율 (1…3)
@@ -111,6 +137,11 @@ enum RecapPlan {
     }
 
     /// 그 달에 찍은 사진
+    /// 그 해 사진 전부
+    static func assets(_ library: PhotoLibrary, year: Int) -> [PHAsset] {
+        library.all.filter { a in ym(a.creationDate)?.0 == year }
+    }
+
     static func assets(_ library: PhotoLibrary, year: Int, month: Int) -> [PHAsset] {
         library.all.filter { a in ym(a.creationDate).map { $0 == (year, month) } ?? false }
     }

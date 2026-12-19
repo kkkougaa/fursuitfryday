@@ -53,6 +53,17 @@ struct RecapCardView: View {
                               selection: Binding(get: { layout }, set: { v in store.updateRecap(year) { $0.layout = v.rawValue } }))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("‘올해의 한 장’ 글자 자리").font(.system(size: 13, weight: .bold)).foregroundStyle(Tone.g700)
+                    FlowLayout(spacing: 8) {
+                        ForEach(RecapLabelPos.allCases, id: \.self) { p in
+                            Chip(title: p.title, on: (RecapLabelPos(rawValue: recap.heroLabel ?? "") ?? .bottomLeading) == p) {
+                                store.updateRecap(year) { $0.heroLabel = p == .bottomLeading ? nil : p.rawValue }
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 Toggle(isOn: Binding(get: { recap.credits ?? true }, set: { v in store.updateRecap(year) { $0.credits = v } })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("찍어 준 사람 적기").font(.system(size: 15, weight: .bold)).foregroundStyle(Tone.g900)
@@ -138,6 +149,13 @@ struct RecapCardView: View {
         var caption: String?
         if let s = hero?.1, s.kind != .empty {
             caption = "\(s.month)월 · \(s.title)"
+        } else if let a = hero?.0 {
+            // 달마다 고른 사진이 아닌 걸 올해의 한 장으로 골랐을 때 — 찍은 달과 행사 (클로즈드면 이름 없이)
+            let m = a.creationDate.map { Calendar.current.component(.month, from: $0) }
+            let e = store.event(store.record(library.key(for: a)).event)
+            let name = (e?.isClosed ?? true) ? nil : e?.name
+            caption = [m.map { "\($0)월" }, name].compactMap { $0 }.joined(separator: " · ")
+            if caption?.isEmpty == true { caption = nil }
         }
         let showCredits = recap.credits ?? true
         var credits: [Int: String] = [:]
@@ -149,7 +167,8 @@ struct RecapCardView: View {
                          hiddenStats: Set(recap.hiddenStats ?? []), font: fontChoice, layout: layout, heroMonth: hero?.1?.month,
                          crops: recap.crops ?? [:], heroId: hero?.0.localIdentifier,
                          tileIds: Dictionary(uniqueKeysWithValues: slots.compactMap { s in s.asset.map { (s.month, $0.localIdentifier) } }),
-                         credits: credits, heroCredit: showCredits ? hero.flatMap { credit($0.0) } : nil)
+                         credits: credits, heroCredit: showCredits ? hero.flatMap { credit($0.0) } : nil,
+                         labelPos: RecapLabelPos(rawValue: recap.heroLabel ?? "") ?? .bottomLeading)
     }
 
     /// 사진을 찍어 준 사람 — 아이디(@x)가 있으면 아이디, 없으면 이름 (모르는 사람이면 없음)
@@ -255,6 +274,7 @@ struct RecapCard: View {
     /// 달 → 찍어 준 사람
     var credits: [Int: String] = [:]
     var heroCredit: String?
+    var labelPos: RecapLabelPos = .bottomLeading
 
     /// 모양마다 칸 크기 — 위치 맞추기 화면도 같은 비율을 쓴다
     static func heroSize(_ layout: RecapLayout) -> CGSize? {
@@ -378,7 +398,7 @@ struct RecapCard: View {
                 ForEach(slots) { s in
                     VStack(alignment: .leading, spacing: 10) {
                         tile(s, Self.tileSize(.photos)).overlay(alignment: .topLeading) {
-                            if isHero(s) {
+                            if isHero(s), labelPos != .hidden {
                                 Text("올해의 한 장").font(f(13, .semibold)).foregroundStyle(Color(uiColor: UIColor(hex: 0x111214)))
                                     .padding(.horizontal, 10).frame(height: 28)
                                     .background(Color.white, in: Capsule())
@@ -412,19 +432,26 @@ struct RecapCard: View {
                                startPoint: .top, endPoint: .bottom)
                 HStack(alignment: .bottom) {
                     VStack(alignment: .leading, spacing: 16) {
-                        if let heroCaption {
-                            Text("올해의 한 장 · \(heroCaption)").font(f(17, .medium)).foregroundStyle(ink.opacity(0.72)).lineLimit(1)
-                        }
+                        if labelPos == .bottomLeading { coverCaption }
                         // 숫자 윗부분이 위 글자와 겹치지 않게 글자 크기만큼 높이를 준다
                         Text(String(year)).font(f(124, .bold)).tracking(-6).frame(height: 132, alignment: .bottom)
                     }
                     Spacer()
-                    nameBlock(.trailing).padding(.bottom, 6)
+                    VStack(alignment: .trailing, spacing: 14) {
+                        if labelPos == .bottomTrailing { coverCaption }
+                        nameBlock(.trailing)
+                    }
+                    .padding(.bottom, 6)
                 }
                 .padding(.horizontal, Self.side)
                 .padding(.bottom, 26)
             }
             .frame(width: Self.size.width, height: 560)
+            .overlay(alignment: labelPos.alignment) {
+                if labelPos == .topLeading || labelPos == .topTrailing {
+                    heroPill.padding(.top, 40).padding(.horizontal, Self.side)
+                }
+            }
             .clipped()
             .overlay(alignment: .bottomTrailing) { heroCreditBelow(trailing: Self.side) }
             LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
@@ -445,6 +472,28 @@ struct RecapCard: View {
         hero != nil && !s.hidden && s.kind != .empty && s.month == heroMonth
     }
 
+    /// "올해의 한 장 | 11월 · 행사" 알약
+    @ViewBuilder
+    private var heroPill: some View {
+        if let heroCaption {
+            HStack(spacing: 10) {
+                Text("올해의 한 장").font(f(14, .semibold)).foregroundStyle(ink)
+                Rectangle().fill(rule).frame(width: 1, height: 14)
+                Text(heroCaption).font(f(14)).foregroundStyle(muted).lineLimit(1)
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 44)
+            .background(bg, in: Capsule())
+        }
+    }
+
+    @ViewBuilder
+    private var coverCaption: some View {
+        if let heroCaption {
+            Text("올해의 한 장 · \(heroCaption)").font(f(17, .medium)).foregroundStyle(ink.opacity(0.72)).lineLimit(1)
+        }
+    }
+
     private func nameBlock(_ align: HorizontalAlignment) -> some View {
         VStack(alignment: align, spacing: 4) {
             Text(name).font(f(28, .bold)).tracking(-0.5).lineLimit(1)
@@ -453,22 +502,14 @@ struct RecapCard: View {
     }
 
     private func heroBox(_ size: CGSize) -> some View {
-        ZStack(alignment: .bottomLeading) {
+        ZStack {
             tileFill
             if let hero { CroppedImage(image: hero, crop: heroCrop, size: size) }
-            if let heroCaption {
-                HStack(spacing: 10) {
-                    Text("올해의 한 장").font(f(14, .semibold)).foregroundStyle(ink)
-                    Rectangle().fill(rule).frame(width: 1, height: 14)
-                    Text(heroCaption).font(f(14)).foregroundStyle(muted).lineLimit(1)
-                }
-                .padding(.horizontal, 18)
-                .frame(height: 44)
-                .background(bg, in: Capsule())
-                .padding(24)
-            }
         }
         .frame(width: size.width, height: size.height)
+        .overlay(alignment: labelPos.alignment) {
+            if labelPos != .hidden { heroPill.padding(24) }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(alignment: .bottomTrailing) { heroCreditBelow(trailing: 0) }
     }

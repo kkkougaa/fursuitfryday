@@ -173,6 +173,12 @@ struct RecapMonthSheet: View {
     @State private var photo: String?
     @State private var hideName = false
     @State private var scope = 0
+
+    private struct Item: Identifiable {
+        let asset: PHAsset
+        let label: String?
+        var id: String { (label ?? "") + "|" + asset.localIdentifier }
+    }
     @State private var ready = false
 
     var body: some View {
@@ -305,41 +311,48 @@ struct RecapMonthSheet: View {
     }
 }
 
-/// 올해의 한 장 고르기 — 달마다 고른 사진 중에서
+/// 올해의 한 장 고르기 — 달마다 고른 사진, 올린 사진, 또는 그 해 사진 전부에서
 struct RecapHeroSheet: View {
     let year: Int
     let slots: [RecapSlot]
 
+    @EnvironmentObject private var library: PhotoLibrary
     @EnvironmentObject private var store: CatalogStore
     @Environment(\.dismiss) private var dismiss
+    @State private var scope = 0
 
     var body: some View {
         let current = store.catalog.recaps?[String(year)]?.hero
-        SheetBody(title: "올해의 한 장", lead: "달마다 고른 사진 중에서 하나를 카드 맨 위에 크게 넣어요") {
-            let picks = slots.filter { $0.asset != nil && !$0.hidden }
-            if picks.isEmpty { Text("먼저 달마다 사진을 골라 주세요").font(.system(size: 14)).foregroundStyle(Tone.g600) }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 12) {
-                ForEach(picks) { s in
-                    if let a = s.asset {
-                        Button {
-                            store.updateRecap(year) { $0.hero = a.localIdentifier }
-                            dismiss()
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Color.clear
-                                    .aspectRatio(1, contentMode: .fit)
-                                    .overlay { Thumb(asset: a, side: 140) }
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                    .overlay {
-                                        if current == a.localIdentifier {
-                                            RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Tone.blue, lineWidth: 3)
-                                        }
+        SheetBody(title: "올해의 한 장", lead: "카드 맨 위에 크게 들어갈 사진을 골라요") {
+            Segmented(items: [SegItem(value: 0, title: "달마다 고른 것"), SegItem(value: 1, title: "올린 사진"), SegItem(value: 2, title: "올해 전체")],
+                      selection: $scope)
+            let list = candidates
+            if list.isEmpty {
+                Text(scope == 0 ? "먼저 달마다 사진을 골라 주세요" : "고를 사진이 없어요").font(.system(size: 14)).foregroundStyle(Tone.g600)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: scope == 0 ? 12 : 6) {
+                ForEach(Array(list.prefix(600))) { item in
+                    let a = item.asset
+                    Button {
+                        store.updateRecap(year) { $0.hero = a.localIdentifier }
+                        dismiss()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Color.clear
+                                .aspectRatio(1, contentMode: .fit)
+                                .overlay { Thumb(asset: a, side: 140) }
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay {
+                                    if current == a.localIdentifier {
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Tone.blue, lineWidth: 3)
                                     }
-                                Text("\(s.month)월").font(.system(size: 13, weight: .bold)).foregroundStyle(Tone.g700)
+                                }
+                            if let label = item.label {
+                                Text(label).font(.system(size: 13, weight: .bold)).foregroundStyle(Tone.g700)
                             }
                         }
-                        .buttonStyle(.plain)
                     }
+                    .buttonStyle(.plain)
                 }
             }
             if current != nil {
@@ -350,6 +363,26 @@ struct RecapHeroSheet: View {
                 .font(.system(size: 15, weight: .bold)).foregroundStyle(Tone.g600)
                 .frame(maxWidth: .infinity).frame(height: 44)
             }
+        }
+        .onAppear {
+            // 지금 올해의 한 장이 달마다 고른 사진이 아니면 처음부터 전체를 보여 준다
+            if let id = store.catalog.recaps?[String(year)]?.hero,
+               !slots.contains(where: { $0.asset?.localIdentifier == id }) { scope = 2 }
+        }
+    }
+
+    /// (사진, 아래 적을 글) — 최근 사진이 앞에
+    private var candidates: [Item] {
+        switch scope {
+        case 0:
+            return slots.compactMap { s in
+                guard !s.hidden, let a = s.asset else { return nil }
+                return Item(asset: a, label: "\(s.month)월")
+            }
+        default:
+            var list = RecapPlan.assets(library, year: year)
+            if scope == 1 { list = list.filter { store.record(library.key(for: $0)).isUsed } }
+            return list.sorted { ($0.creationDate ?? .distantPast) > ($1.creationDate ?? .distantPast) }.map { Item(asset: $0, label: nil) }
         }
     }
 }
