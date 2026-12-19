@@ -13,6 +13,22 @@ struct Recap: Codable, Hashable {
     var dark: Bool?
     /// 카드 아래 숫자 중 뺄 것: "events" · "photos" · "posted"
     var hiddenStats: [String]?
+    /// 카드 모양 — RecapLayout 의 rawValue. 없으면 기본.
+    var layout: String?
+}
+
+/// 결산 카드 모양 네 가지. 모두 12달을 한 줄에 4장씩 3줄로 놓는다.
+enum RecapLayout: String, CaseIterable {
+    case basic, center, photos, cover
+
+    var title: String {
+        switch self {
+        case .basic: "기본"
+        case .center: "가운데"
+        case .photos: "사진 크게"
+        case .cover: "꽉 차게"
+        }
+    }
 }
 
 struct RecapMonth: Codable, Hashable {
