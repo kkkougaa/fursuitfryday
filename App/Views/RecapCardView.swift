@@ -334,7 +334,7 @@ struct RecapCard: View {
         VStack(spacing: 30) {
             VStack(spacing: 6) {
                 Text("#FursuitFryday").font(f(16, .semibold)).foregroundStyle(muted)
-                Text(String(year)).font(f(112, .bold)).tracking(-5).frame(height: 100)
+                Text(String(year)).font(f(112, .bold)).tracking(-5).frame(height: 120)
                 HStack(spacing: 6) {
                     Text(name).font(f(19, .bold)).lineLimit(1)
                     if let handle { Text("· @\(handle)").font(f(19)).foregroundStyle(muted).lineLimit(1) }
@@ -365,9 +365,9 @@ struct RecapCard: View {
         VStack(alignment: .leading, spacing: 34) {
             VStack(spacing: 28) {
                 HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 10) {
                         Text("올해의 퍼슈트 결산").font(f(16, .medium)).foregroundStyle(muted)
-                        Text(String(year)).font(f(92, .bold)).tracking(-4).frame(height: 80, alignment: .bottom)
+                        Text(String(year)).font(f(92, .bold)).tracking(-4).frame(height: 98, alignment: .bottom)
                     }
                     Spacer()
                     nameBlock(.trailing).padding(.bottom, 2)
@@ -411,11 +411,12 @@ struct RecapCard: View {
                                        .init(color: bg, location: 1)],
                                startPoint: .top, endPoint: .bottom)
                 HStack(alignment: .bottom) {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 16) {
                         if let heroCaption {
-                            Text("올해의 한 장 · \(heroCaption)").font(f(16, .medium)).foregroundStyle(muted).lineLimit(1)
+                            Text("올해의 한 장 · \(heroCaption)").font(f(17, .medium)).foregroundStyle(ink.opacity(0.72)).lineLimit(1)
                         }
-                        Text(String(year)).font(f(124, .bold)).tracking(-6).frame(height: 106, alignment: .bottom)
+                        // 숫자 윗부분이 위 글자와 겹치지 않게 글자 크기만큼 높이를 준다
+                        Text(String(year)).font(f(124, .bold)).tracking(-6).frame(height: 132, alignment: .bottom)
                     }
                     Spacer()
                     nameBlock(.trailing).padding(.bottom, 6)
