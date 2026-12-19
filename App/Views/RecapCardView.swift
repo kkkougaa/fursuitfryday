@@ -12,6 +12,7 @@ struct RecapCardView: View {
     @State private var loading = true
     @State private var busy = false
     @State private var pickingFont = false
+    @State private var cropping = false
     @AppStorage("fff.recap.font") private var fontRaw = RecapFont.Choice.system.rawValue
 
     private var fontChoice: RecapFont.Choice {
@@ -52,6 +53,26 @@ struct RecapCardView: View {
                               selection: Binding(get: { layout }, set: { v in store.updateRecap(year) { $0.layout = v.rawValue } }))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                Toggle(isOn: Binding(get: { recap.credits ?? true }, set: { v in store.updateRecap(year) { $0.credits = v } })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("찍어 준 사람 적기").font(.system(size: 15, weight: .bold)).foregroundStyle(Tone.g900)
+                        Text("사진 귀퉁이에 작고 흐리게 들어가요").font(.system(size: 12)).foregroundStyle(Tone.g600)
+                    }
+                }
+                .tint(Tone.blue)
+                Button { cropping = true } label: {
+                    HStack {
+                        Image(systemName: "crop").font(.system(size: 15, weight: .semibold))
+                        Text("사진 위치 · 크롭 맞추기").font(.system(size: 15, weight: .bold))
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(Tone.g400)
+                    }
+                    .foregroundStyle(Tone.g900)
+                    .padding(.horizontal, 14).frame(height: 50)
+                    .background(Tone.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(loading)
                 Text("로고가 없는 행사는 이름으로 들어가요. 로고는 일정 › 행사에서 넣을 수 있어요.")
                     .font(.system(size: 12)).foregroundStyle(Tone.g600)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -89,6 +110,11 @@ struct RecapCardView: View {
             RecapFont.prepare()
             await loadImages()
         }
+        .sheet(isPresented: $cropping) {
+            RecapCropList(year: year, layout: layout, hero: heroPick, tiles: tilePicks)
+                .presentationDetents([.large])
+                .interactiveDismissDisabled()
+        }
         .fileImporter(isPresented: $pickingFont, allowedContentTypes: RecapFont.types) { result in
             guard case .success(let url) = result else { return }
             do {
@@ -113,18 +139,47 @@ struct RecapCardView: View {
         if let s = hero?.1, s.kind != .empty {
             caption = "\(s.month)월 · \(s.title)"
         }
+        let showCredits = recap.credits ?? true
+        var credits: [Int: String] = [:]
+        if showCredits {
+            for slot in slots where !slot.hidden { if let a = slot.asset, let n = credit(a) { credits[slot.month] = n } }
+        }
         return RecapCard(year: year, name: name, handle: handle, hero: heroImage, heroCaption: caption,
                          slots: slots, tiles: tiles, logo: recap.logo ?? false, dark: recap.dark ?? false, stats: stats,
-                         hiddenStats: Set(recap.hiddenStats ?? []), font: fontChoice, layout: layout, heroMonth: hero?.1?.month)
+                         hiddenStats: Set(recap.hiddenStats ?? []), font: fontChoice, layout: layout, heroMonth: hero?.1?.month,
+                         crops: recap.crops ?? [:], heroId: hero?.0.localIdentifier,
+                         tileIds: Dictionary(uniqueKeysWithValues: slots.compactMap { s in s.asset.map { (s.month, $0.localIdentifier) } }),
+                         credits: credits, heroCredit: showCredits ? hero.flatMap { credit($0.0) } : nil)
+    }
+
+    /// 사진을 찍어 준 사람 이름 (모르는 사람이면 없음)
+    private func credit(_ asset: PHAsset) -> String? {
+        guard let s = store.shooter(store.record(library.key(for: asset)).shooter), !s.unknown else { return nil }
+        let n = s.name.trimmingCharacters(in: .whitespaces)
+        return n.isEmpty ? nil : n
+    }
+
+    /// 위치 맞추기에 넘길 사진들
+    private var heroPick: RecapCropList.Pick? {
+        let slots = RecapPlan.slots(store, library, year: year)
+        guard let a = RecapPlan.hero(store, library, year: year, slots: slots)?.0, let img = heroImage else { return nil }
+        return .init(key: RecapCrop.key(hero: true, a.localIdentifier), title: "올해의 한 장", image: img)
+    }
+
+    private var tilePicks: [RecapCropList.Pick] {
+        RecapPlan.slots(store, library, year: year).compactMap { s in
+            guard !s.hidden, let a = s.asset, let img = tiles[s.month] else { return nil }
+            return .init(key: RecapCrop.key(hero: false, a.localIdentifier), title: "\(s.month)월", image: img)
+        }
     }
 
     private func loadImages() async {
         loading = true
         let slots = RecapPlan.slots(store, library, year: year)
         let hero = RecapPlan.hero(store, library, year: year, slots: slots)
-        if let a = hero?.0 { heroImage = await Self.image(a, px: 1200) }
+        if let a = hero?.0 { heroImage = await Self.image(a, px: 2000) }
         for s in slots where !s.hidden {
-            if let a = s.asset { tiles[s.month] = await Self.image(a, px: 640) }
+            if let a = s.asset { tiles[s.month] = await Self.image(a, px: 1000) }
         }
         loading = false
     }
@@ -136,8 +191,9 @@ struct RecapCardView: View {
             o.deliveryMode = .highQualityFormat
             o.resizeMode = .exact
             o.isNetworkAccessAllowed = true
+            // 사진 전체를 받아 둔다 (긴 변 px). 자르는 건 카드에서 칸마다 맞춘 크롭으로.
             PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: px, height: px),
-                                                  contentMode: .aspectFill, options: o) { image, _ in
+                                                  contentMode: .aspectFit, options: o) { image, _ in
                 c.resume(returning: image)
             }
         }
@@ -174,7 +230,7 @@ struct RecapCard: View {
     static let size = CGSize(width: 1080, height: 1350)
     /// 가로 여백 72 · 칸 222 × 4 + 사이 16 × 3 = 936
     private static let side: CGFloat = 72
-    private static let tileW: CGFloat = 222
+    static let tileW: CGFloat = 222
 
     let year: Int
     let name: String
@@ -191,6 +247,34 @@ struct RecapCard: View {
     var layout: RecapLayout = .basic
     /// 올해의 한 장이 나온 달 (사진 크게 모양에서 표시)
     var heroMonth: Int?
+    var crops: [String: RecapCrop] = [:]
+    var heroId: String?
+    var tileIds: [Int: String] = [:]
+    /// 달 → 찍어 준 사람
+    var credits: [Int: String] = [:]
+    var heroCredit: String?
+
+    /// 모양마다 칸 크기 — 위치 맞추기 화면도 같은 비율을 쓴다
+    static func heroSize(_ layout: RecapLayout) -> CGSize? {
+        switch layout {
+        case .basic: CGSize(width: 936, height: 390)
+        case .center: CGSize(width: 936, height: 330)
+        case .photos: nil
+        case .cover: CGSize(width: 1080, height: 560)
+        }
+    }
+
+    static func tileSize(_ layout: RecapLayout) -> CGSize {
+        switch layout {
+        case .basic: CGSize(width: tileW, height: 160)
+        case .center: CGSize(width: tileW, height: 180)
+        case .photos: CGSize(width: tileW, height: 300)
+        case .cover: CGSize(width: tileW, height: 170)
+        }
+    }
+
+    private var heroCrop: RecapCrop? { heroId.flatMap { crops[RecapCrop.key(hero: true, $0)] } }
+    private func tileCrop(_ month: Int) -> RecapCrop? { tileIds[month].flatMap { crops[RecapCrop.key(hero: false, $0)] } }
 
     private func f(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { RecapFont.font(size, weight, font) }
 
@@ -224,7 +308,7 @@ struct RecapCard: View {
     /// 기본 — 올해의 한 장 → 연도와 이름 → 12달
     private var basic: some View {
         VStack(alignment: .leading, spacing: 28) {
-            heroBox(height: 390)
+            heroBox(Self.heroSize(.basic)!)
             HStack(alignment: .bottom) {
                 Text(String(year)).font(f(120, .bold)).tracking(-6).frame(height: 104, alignment: .bottom)
                 Spacer()
@@ -233,7 +317,7 @@ struct RecapCard: View {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
                 ForEach(slots) { s in
                     VStack(alignment: .leading, spacing: 10) {
-                        tile(s, height: 160)
+                        tile(s, Self.tileSize(.basic))
                         twoLine(s)
                     }
                 }
@@ -255,11 +339,11 @@ struct RecapCard: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            heroBox(height: 330)
+            heroBox(Self.heroSize(.center)!)
             LazyVGrid(columns: columns, alignment: .leading, spacing: 20) {
                 ForEach(slots) { s in
                     VStack(alignment: .leading, spacing: 10) {
-                        tile(s, height: 180).overlay(alignment: .topLeading) { monthBadge(s) }
+                        tile(s, Self.tileSize(.center)).overlay(alignment: .topLeading) { monthBadge(s) }
                         label(s).frame(width: Self.tileW, height: 22, alignment: .leading)
                     }
                 }
@@ -286,7 +370,7 @@ struct RecapCard: View {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
                 ForEach(slots) { s in
                     VStack(alignment: .leading, spacing: 10) {
-                        tile(s, height: 300).overlay(alignment: .topLeading) {
+                        tile(s, Self.tileSize(.photos)).overlay(alignment: .topLeading) {
                             if isHero(s) {
                                 Text("올해의 한 장").font(f(13, .semibold)).foregroundStyle(Color(uiColor: UIColor(hex: 0x111214)))
                                     .padding(.horizontal, 10).frame(height: 28)
@@ -312,7 +396,7 @@ struct RecapCard: View {
         VStack(spacing: 36) {
             ZStack(alignment: .bottom) {
                 tileFill
-                if let hero { Image(uiImage: hero).resizable().scaledToFill() }
+                if let hero { CroppedImage(image: hero, crop: heroCrop, size: Self.heroSize(.cover)!) }
                 LinearGradient(stops: [.init(color: bg.opacity(0), location: 0.45),
                                        .init(color: bg.opacity(0.9), location: 0.85),
                                        .init(color: bg, location: 1)],
@@ -330,12 +414,15 @@ struct RecapCard: View {
                 .padding(.horizontal, Self.side)
                 .padding(.bottom, 26)
             }
+            .overlay(alignment: .topTrailing) {
+                if let heroCredit { credit(heroCredit, size: 17).padding(.top, 28).padding(.trailing, Self.side) }
+            }
             .frame(width: Self.size.width, height: 560)
             .clipped()
             LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
                 ForEach(slots) { s in
                     VStack(alignment: .leading, spacing: 10) {
-                        tile(s, height: 170)
+                        tile(s, Self.tileSize(.cover))
                         twoLine(s)
                     }
                 }
@@ -357,10 +444,10 @@ struct RecapCard: View {
         }
     }
 
-    private func heroBox(height: CGFloat) -> some View {
+    private func heroBox(_ size: CGSize) -> some View {
         ZStack(alignment: .bottomLeading) {
             tileFill
-            if let hero { Image(uiImage: hero).resizable().scaledToFill() }
+            if let hero { CroppedImage(image: hero, crop: heroCrop, size: size) }
             if let heroCaption {
                 HStack(spacing: 10) {
                     Text("올해의 한 장").font(f(14, .semibold)).foregroundStyle(ink)
@@ -373,12 +460,25 @@ struct RecapCard: View {
                 .padding(24)
             }
         }
-        .frame(width: 936, height: height)
+        .frame(width: size.width, height: size.height)
+        .overlay(alignment: .bottomTrailing) {
+            if let heroCredit { credit(heroCredit, size: 16).padding(.trailing, 22).padding(.bottom, 22) }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
+    /// 찍어 준 사람 — 작고 흐리게
+    private func credit(_ name: String, size: CGFloat) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "camera").font(.system(size: size - 3, weight: .regular))
+            Text(name).font(f(size, .medium)).lineLimit(1)
+        }
+        .foregroundStyle(.white.opacity(0.78))
+        .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+    }
+
     @ViewBuilder
-    private func tile(_ s: RecapSlot, height: CGFloat) -> some View {
+    private func tile(_ s: RecapSlot, _ size: CGSize) -> some View {
         ZStack {
             if s.kind == .empty {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -388,12 +488,17 @@ struct RecapCard: View {
                 Image(systemName: "lock").font(.system(size: 22, weight: .light)).foregroundStyle(muted)
             } else if let img = tiles[s.month] {
                 tileFill
-                Image(uiImage: img).resizable().scaledToFill()
+                CroppedImage(image: img, crop: tileCrop(s.month), size: size)
             } else {
                 tileFill
             }
         }
-        .frame(width: Self.tileW, height: height)
+        .frame(width: size.width, height: size.height)
+        .overlay(alignment: .bottomTrailing) {
+            if let n = credits[s.month], tiles[s.month] != nil {
+                credit(n, size: 12).frame(maxWidth: size.width - 20, alignment: .trailing).padding(.trailing, 9).padding(.bottom, 8)
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
@@ -423,5 +528,176 @@ struct RecapCard: View {
         } else {
             Text(s.title).font(f(size, .medium)).foregroundStyle(color ?? ink).lineLimit(1)
         }
+    }
+}
+
+/// 크롭을 적용해 칸에 채운 사진
+struct CroppedImage: View {
+    let image: UIImage
+    var crop: RecapCrop?
+    let size: CGSize
+
+    var body: some View {
+        let r = (crop ?? RecapCrop()).place(image.size, in: size)
+        Image(uiImage: image)
+            .resizable()
+            .frame(width: r.width, height: r.height)
+            .offset(x: r.minX, y: r.minY)
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .clipped()
+    }
+}
+
+/// 사진 위치 · 크롭 맞추기 — 고를 사진 목록
+struct RecapCropList: View {
+    struct Pick: Identifiable {
+        let key: String
+        let title: String
+        let image: UIImage
+        var id: String { key }
+    }
+
+    let year: Int
+    let layout: RecapLayout
+    let hero: Pick?
+    let tiles: [Pick]
+
+    @EnvironmentObject private var store: CatalogStore
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("칸을 눌러 사진을 끌어서 옮기고, 두 손가락으로 벌려 키워요.")
+                        .font(.system(size: 14)).foregroundStyle(Tone.g600)
+                    if let hero, let size = RecapCard.heroSize(layout) {
+                        link(hero, size: size)
+                    }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 12) {
+                        ForEach(tiles) { p in link(p, size: RecapCard.tileSize(layout)) }
+                    }
+                    if tiles.isEmpty && hero == nil {
+                        Text("맞출 사진이 아직 없어요").font(.system(size: 14)).foregroundStyle(Tone.g600)
+                    }
+                }
+                .padding(20)
+            }
+            .background(Tone.bg)
+            .navigationTitle("사진 위치 · 크롭")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("완료") { dismiss() } } }
+        }
+    }
+
+    private func link(_ p: Pick, size: CGSize) -> some View {
+        NavigationLink {
+            RecapCropEditor(year: year, pick: p, size: size)
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                GeometryReader { geo in
+                    let w = geo.size.width
+                    let crop = store.catalog.recaps?[String(year)]?.crops?[p.key]
+                    CroppedImage(image: p.image, crop: crop, size: CGSize(width: w, height: w * size.height / size.width))
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .aspectRatio(size.width / size.height, contentMode: .fit)
+                HStack(spacing: 4) {
+                    Text(p.title).font(.system(size: 13, weight: .bold)).foregroundStyle(Tone.g700)
+                    if store.catalog.recaps?[String(year)]?.crops?[p.key] != nil {
+                        Image(systemName: "crop").font(.system(size: 10, weight: .bold)).foregroundStyle(Tone.blue)
+                    }
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 한 장 맞추기 — 카드 칸과 같은 비율의 틀 안에서 끌고 벌린다
+struct RecapCropEditor: View {
+    let year: Int
+    let pick: RecapCropList.Pick
+    let size: CGSize
+
+    @EnvironmentObject private var store: CatalogStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var crop = RecapCrop()
+    @State private var dragStart: RecapCrop?
+    @State private var pinchStart: RecapCrop?
+    @State private var ready = false
+
+    var body: some View {
+        VStack(spacing: 18) {
+            GeometryReader { geo in
+                let frame = fit(geo.size)
+                CroppedImage(image: pick.image, crop: crop, size: frame)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.7), lineWidth: 1) }
+                    .contentShape(Rectangle())
+                    .gesture(drag(frame).simultaneously(with: pinch(frame)))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .padding(.horizontal, 20)
+            Text("끌어서 위치 · 두 손가락으로 크기").font(.system(size: 13)).foregroundStyle(Tone.g600)
+            HStack(spacing: 8) {
+                Button("원래대로") { withAnimation(.snappy) { crop = RecapCrop() } }.buttonStyle(FillButtonStyle())
+                Button("저장") { save() }.buttonStyle(PrimaryButtonStyle())
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 12)
+        }
+        .padding(.top, 12)
+        .background(Tone.bg)
+        .navigationTitle(pick.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            guard !ready else { return }
+            ready = true
+            crop = store.catalog.recaps?[String(year)]?.crops?[pick.key] ?? RecapCrop()
+        }
+    }
+
+    /// 화면 안에 들어가는 가장 큰 같은 비율 틀
+    private func fit(_ box: CGSize) -> CGSize {
+        let ratio = size.width / size.height
+        let w = min(box.width, box.height * ratio)
+        return CGSize(width: w, height: w / ratio)
+    }
+
+    private func drag(_ frame: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 1)
+            .onChanged { v in
+                if dragStart == nil { dragStart = crop }
+                guard let base = dragStart else { return }
+                var c = crop
+                let r = c.place(pick.image.size, in: frame)
+                c.x = base.x - v.translation.width / r.width
+                c.y = base.y - v.translation.height / r.height
+                crop = c.clamped(pick.image.size, in: frame)
+            }
+            .onEnded { _ in dragStart = nil }
+    }
+
+    private func pinch(_ frame: CGSize) -> some Gesture {
+        MagnifyGesture()
+            .onChanged { v in
+                if pinchStart == nil { pinchStart = crop }
+                guard let base = pinchStart else { return }
+                var c = crop
+                c.zoom = base.zoom * v.magnification
+                crop = c.clamped(pick.image.size, in: frame)
+            }
+            .onEnded { _ in pinchStart = nil }
+    }
+
+    private func save() {
+        let c = crop
+        store.updateRecap(year) { r in
+            var all = r.crops ?? [:]
+            all[pick.key] = (c == RecapCrop()) ? nil : c
+            r.crops = all.isEmpty ? nil : all
+        }
+        dismiss()
     }
 }

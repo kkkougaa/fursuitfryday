@@ -15,6 +15,40 @@ struct Recap: Codable, Hashable {
     var hiddenStats: [String]?
     /// 카드 모양 — RecapLayout 의 rawValue. 없으면 기본.
     var layout: String?
+    /// 사진마다 맞춘 위치 · 크롭. 달 사진은 사진첩 로컬 ID, 올해의 한 장은 "hero:" + 로컬 ID.
+    var crops: [String: RecapCrop]?
+    /// 찍어 준 사람 이름을 사진 귀퉁이에 작게 (없으면 켬)
+    var credits: Bool?
+}
+
+/// 칸 안에서 보여 줄 사진의 가운데 (사진 안 비율 0…1) 와 확대 배율 (1…3)
+struct RecapCrop: Codable, Hashable {
+    var x: Double = 0.5
+    var y: Double = 0.5
+    var zoom: Double = 1
+
+    static func key(hero: Bool, _ localId: String) -> String { hero ? "hero:" + localId : localId }
+
+    /// 칸(size)에 채웠을 때 그림 크기와 왼쪽 위 위치
+    func place(_ image: CGSize, in size: CGSize) -> CGRect {
+        let iw = max(image.width, 1), ih = max(image.height, 1)
+        let s = max(size.width / iw, size.height / ih) * min(max(zoom, 1), 3)
+        let w = iw * s, h = ih * s
+        let ox = min(0, max(size.width - w, size.width / 2 - x * w))
+        let oy = min(0, max(size.height - h, size.height / 2 - y * h))
+        return CGRect(x: ox, y: oy, width: w, height: h)
+    }
+
+    /// 가장자리 너머로는 못 가게, 실제로 움직일 수 있는 범위로 가운데를 묶는다
+    func clamped(_ image: CGSize, in size: CGSize) -> RecapCrop {
+        var c = self
+        c.zoom = min(max(zoom, 1), 3)
+        let r = c.place(image, in: size)
+        let hx = size.width / 2 / r.width, hy = size.height / 2 / r.height
+        c.x = min(max(x, hx), 1 - hx)
+        c.y = min(max(y, hy), 1 - hy)
+        return c
+    }
 }
 
 /// 결산 카드 모양 네 가지. 모두 12달을 한 줄에 4장씩 3줄로 놓는다.
