@@ -346,6 +346,13 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     func key(for asset: PHAsset) -> String { key(localId: asset.localIdentifier) }
     func key(localId: String) -> String { keys[localId] ?? "local:" + localId }
 
+    /// 되돌린 기록에 임시 키가 남아 있으면 이미 아는 클라우드 키로 옮긴다
+    func adoptKeys() {
+        let c = store.catalog
+        let old = Set(c.photos.keys).union((c.imported ?? [:]).values).filter { $0.hasPrefix("local:") }
+        store.rekey(old.compactMap { from in keys[String(from.dropFirst(6))].map { (from: from, to: $0) } })
+    }
+
     private func resolveKeys() {
         let missing = all.map(\.localIdentifier).filter { keys[$0] == nil }
         guard !missing.isEmpty else { return }

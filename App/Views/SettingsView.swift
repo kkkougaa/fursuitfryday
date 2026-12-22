@@ -97,6 +97,7 @@ struct SettingsView: View {
                     pickingPhotos = false
                     importing = true
                 }
+                link(.autoBackup, "clock.arrow.circlepath", "teal", "자동 백업", nil)
             } header: {
                 Text("백업")
             } footer: {

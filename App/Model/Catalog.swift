@@ -313,7 +313,7 @@ final class CatalogStore: ObservableObject {
                 // 깨진 파일을 빈 기록으로 조용히 덮어쓰면 복구할 길이 없어진다
                 let keep = dir.appendingPathComponent("catalog-broken-\(Int(Date().timeIntervalSince1970)).json")
                 try? data.write(to: keep)
-                loadError = "기록 파일을 읽지 못해 따로 보관했어요 (\(keep.lastPathComponent))"
+                loadError = "기록 파일을 읽지 못해 따로 보관했어요 (\(keep.lastPathComponent)). 설정 › 자동 백업에서 되돌릴 수 있어요."
             }
         }
         Accent.apply(catalog.opts)
@@ -517,6 +517,17 @@ final class CatalogStore: ObservableObject {
     func importNative(_ other: Catalog) {
         undoStack = []
         edit { $0 = Catalog.merge($0, other) }
+    }
+
+    /// 자동 백업 사본으로 통째로 되돌린다
+    func restore(_ old: Catalog) {
+        undoStack = []
+        catalog = old
+        catalog.dropGone()
+        loadError = nil
+        Accent.apply(catalog.opts)
+        touch()
+        saveNow()
     }
 
     /// 합친 결과로 통째로 바꾼다

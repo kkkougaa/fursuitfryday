@@ -28,6 +28,7 @@ struct FursuitFrydayApp: App {
                     if now == .active {
                         // 사진 앱에서 앨범을 고치고 돌아온 경우를 바로 반영한다
                         library.reload()
+                        AutoBackup.runIfDue(store)
                     } else if now == .background {
                         store.saveNow()
                     }
@@ -85,6 +86,7 @@ struct MainTabs: View {
         .modifier(AddButton())
         .modifier(ClipboardBanner())
         .task {
+            AutoBackup.runIfDue(store)
             await Avatars.upgradeOld(store: store)
             await Avatars.fillMissing(store: store)
         }
@@ -131,6 +133,7 @@ enum Route: Hashable {
     case categories
     case careTags
     case recap
+    case autoBackup
 }
 
 extension View {
@@ -153,6 +156,7 @@ extension View {
             case .categories: TagListView(care: false)
             case .careTags: TagListView(care: true)
             case .recap: RecapView()
+            case .autoBackup: AutoBackupView()
             }
         }
     }

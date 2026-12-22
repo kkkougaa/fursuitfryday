@@ -24,6 +24,7 @@
 App/FursuitFrydayApp.swift   앱 진입, 탭, 화면 이동 값
 App/Theme.swift              색·버튼·세그먼트·사진 칸
 App/Model/Catalog.swift      기록 스키마, 합치기, 저장소
+App/Model/AutoBackup.swift   하루 한 번 기록 사본 남기기(최근 7개)
 App/Model/Events.swift       행사(일정)·약속·체크리스트, 날짜 계산
 App/Model/PhotoLibrary.swift 고른 앨범의 사진 읽기, 기록 키(클라우드 ID)
 App/Glass.swift              iOS 26 리퀴드 글래스 (아니면 반투명 재질)
