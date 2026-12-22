@@ -226,6 +226,11 @@ struct PhotoView: View {
             }
             removing = nil
         }
+        .onChange(of: localId) { _, _ in
+            // 앞 사진의 추천 칩이 남아 있으면 엉뚱한 사진에 붙는다
+            suggested = []
+            ranked = []
+        }
         .task(id: [localId] + r.people) {
             // 퍼슈트를 한 명만 태그한 사진들을 본보기로 삼아, 이 사진과 닮은 퍼슈트를 추천한다
             let singles = library.all.compactMap { a -> (key: String, localId: String, suitId: String)? in
@@ -235,13 +240,20 @@ struct PhotoView: View {
             }
             await SuitMatcher.shared.reindex(singles)
             let ids = await SuitMatcher.shared.suggest(localId: localId, key: key, excluding: r.people)
+            // 그새 다른 사진으로 넘어갔으면 버린다
+            guard !Task.isCancelled else { return }
             suggested = ids.filter { store.person($0) != nil }
-            ranked = await SuitMatcher.shared.order(localId: localId)
+            let order = await SuitMatcher.shared.order(localId: localId)
+            guard !Task.isCancelled else { return }
+            ranked = order
         }
         .task(id: localId) {
             meta = nil
             metaRead = false
-            meta = await MetaStore.shared.load(localId)
+            let loaded = await MetaStore.shared.load(localId)
+            // iCloud 원본을 받느라 늦게 온 앞 사진의 정보가 지금 사진을 덮지 않게
+            guard !Task.isCancelled else { return }
+            meta = loaded
             metaRead = true
         }
     }
@@ -832,6 +844,10 @@ struct CaptionField: View {
                 let saved = store.record(key).caption ?? ""
                 guard value != saved else { return }
                 store.update([key]) { $0.caption = value.isEmpty ? nil : value }
+            }
+            // 다른 곳(사용하기 시트·되돌리기)에서 바뀐 것도 따라간다
+            .onChange(of: store.record(key).caption) { _, saved in
+                if text.trimmingCharacters(in: .whitespacesAndNewlines) != (saved ?? "") { text = saved ?? "" }
             }
             .accessibilityLabel("캡션 초안")
     }

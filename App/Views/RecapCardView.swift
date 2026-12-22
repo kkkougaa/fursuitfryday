@@ -147,11 +147,14 @@ struct RecapCardView: View {
         let handle = (suits.count == 1 ? suits[0].x : nil) ?? me.x
         let stats = RecapPlan.stats(store, library, year: year)
         var caption: String?
-        if let s = hero?.1, s.kind != .empty {
+        if let s = hero?.1, s.hidden {
+            // 가린 달의 사진을 올해의 한 장으로 골랐다 — 행사 이름은 여기서도 가린다
+            caption = "\(s.month)월"
+        } else if let s = hero?.1, s.kind != .empty {
             caption = "\(s.month)월 · \(s.title)"
         } else if let a = hero?.0 {
             // 달마다 고른 사진이 아닌 걸 올해의 한 장으로 골랐을 때 — 찍은 달과 행사 (클로즈드면 이름 없이)
-            let m = a.creationDate.map { Calendar.current.component(.month, from: $0) }
+            let m = a.creationDate.map { Calendar.western.component(.month, from: $0) }
             let e = store.event(store.record(library.key(for: a)).event)
             let name = (e?.isClosed ?? true) ? nil : e?.name
             caption = [m.map { "\($0)월" }, name].compactMap { $0 }.joined(separator: " · ")

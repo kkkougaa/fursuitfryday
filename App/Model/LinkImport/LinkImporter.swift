@@ -186,7 +186,7 @@ final class LinkImporter: ObservableObject {
         }
         // 본보기가 모자라면 위 구역 대신 나머지를 닮은 순으로 세운다 (기존 "순서만 바꾸기"와 같은 원칙)
         if !ready, !distances.isEmpty {
-            let order = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1.id, $0) })
+            let order = Dictionary(ids.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
             rest.sort { a, b in
                 switch (distances[a], distances[b]) {
                 case let (x?, y?): return x < y
@@ -239,9 +239,11 @@ final class LinkImporter: ObservableObject {
                 for _ in 0..<2 { if let item = queue.next() { group.addTask { await fetch(item) } } }
                 for await (item, localId) in group {
                     guard let self else { return }
-                    if Task.isCancelled { group.cancelAll(); break }
+                    // 그만 받기: 새로 받지는 않되, 이미 앨범에 들어간 사진의 기록은 끝까지 남긴다
+                    if Task.isCancelled { group.cancelAll() }
                     if let localId {
-                        let key = "local:" + localId
+                        // 그새 클라우드 키를 받았을 수 있다
+                        let key = library.key(localId: localId)
                         store.update([key]) { r in
                             if let event { r.event = event }
                             if let shooter { r.shooter = shooter }
@@ -250,11 +252,11 @@ final class LinkImporter: ObservableObject {
                         self.already.insert(item.id)
                         self.picked.remove(item.id)
                         done += 1
-                    } else {
+                    } else if !Task.isCancelled {
                         failed.insert(item.id)
                     }
                     self.phase = .saving(done: done + failed.count, total: chosen.count)
-                    if let item = queue.next() { group.addTask { await fetch(item) } }
+                    if !Task.isCancelled, let item = queue.next() { group.addTask { await fetch(item) } }
                 }
             }
             guard let self else { return }
@@ -264,7 +266,6 @@ final class LinkImporter: ObservableObject {
             }
             UIApplication.shared.isIdleTimerDisabled = false
             self.failedIds = failed
-            self.picked = failed
             self.phase = .finished(saved: done, failed: failed.count)
         }
     }

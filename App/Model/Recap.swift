@@ -122,7 +122,7 @@ struct RecapSlot: Identifiable {
 
 @MainActor
 enum RecapPlan {
-    static let cal = Calendar.current
+    static var cal: Calendar { .western }
 
     static func ym(_ date: Date?) -> (Int, Int)? {
         guard let date else { return nil }

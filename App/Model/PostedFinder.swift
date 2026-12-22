@@ -70,6 +70,7 @@ final class PostedFinder: ObservableObject {
             do {
                 posts = try await self.collect(handle)
             } catch {
+                if Task.isCancelled { return }
                 self.phase = .failed((error as? FindError)?.text ?? FindError.network.text)
                 return
             }

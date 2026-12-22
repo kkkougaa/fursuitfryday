@@ -58,6 +58,9 @@ actor SuitMatcher {
     /// 로컬 ID → 조각별 특징값. 한 번 뽑은 것은 기기에 남겨 다시 계산하지 않는다(사진 한 장에 0.3초쯤 걸린다).
     private var printCache: [String: [Data]] = [:]
     private var printsDirty = false
+    /// 이번 실행에서 그림을 못 받은 사진(인터넷이 없는데 원본이 iCloud 에만 있을 때).
+    /// 기억해 두지 않으면 앨범 훑기가 같은 사진에서 끝없이 맴돈다.
+    private var unreadable: Set<String> = []
     private let url: URL
     private let printsURL: URL
     private var loaded = false
@@ -99,6 +102,7 @@ actor SuitMatcher {
         var left = 0
         for item in items {
             if printCache[item.localId] == nil {
+                if unreadable.contains(item.localId) { continue }
                 if spent >= budget {
                     left += 1
                     continue
@@ -272,7 +276,11 @@ actor SuitMatcher {
     /// 사진 속 피사체 조각(큰 순서로 최대 3개)의 특징값. 조각을 못 떼면 사진 전체로 한다.
     private func prints(_ localId: String) -> [[Float]] {
         if let cached = printCache[localId] { return cached.map(Self.unpack) }
-        guard let image = Self.image(localId) else { return [] }
+        guard let image = Self.image(localId) else {
+            unreadable.insert(localId)
+            return []
+        }
+        unreadable.remove(localId)
         let out = Self.prints(image: image)
         printCache[localId] = out.map(Self.pack)
         printsDirty = true

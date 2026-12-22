@@ -5,7 +5,7 @@ import SwiftUI
 struct RecapView: View {
     @EnvironmentObject private var library: PhotoLibrary
     @EnvironmentObject private var store: CatalogStore
-    @State private var year = Calendar.current.component(.year, from: Date())
+    @State private var year = Calendar.western.component(.year, from: Date())
     @State private var editing: MonthRef?
     @State private var pickingHero = false
     @State private var showingCard = false

@@ -81,6 +81,15 @@ struct Todo: Codable, Hashable, Identifiable {
     var at = Date.nowSec
 }
 
+extension Calendar {
+    /// 기기 시간대의 서기 달력. 폰 달력을 일본력·불기로 쓰면 Calendar.current 의 연도가 8년·2569년으로 나온다.
+    static var western: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = .current
+        return c
+    }
+}
+
 /// "YYYY-MM-DD" 날짜 계산. 자정 기준으로만 센다.
 enum Day {
     private static let cal: Calendar = {
@@ -103,7 +112,7 @@ enum Day {
 
     /// 기기 시간대 기준으로 그 순간이 속한 날짜
     static func string(_ date: Date) -> String {
-        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        let c = Calendar.western.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
@@ -113,7 +122,7 @@ enum Day {
     static func local(_ day: String) -> Date {
         let p = day.split(separator: "-").compactMap { Int($0) }
         guard p.count == 3 else { return Date() }
-        return Calendar.current.date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: 12)) ?? Date()
+        return Calendar.western.date(from: DateComponents(year: p[0], month: p[1], day: p[2], hour: 12)) ?? Date()
     }
 
     static func diff(_ a: String, _ b: String) -> Int? {

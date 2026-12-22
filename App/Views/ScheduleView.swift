@@ -416,6 +416,8 @@ struct EventDetailView: View {
             store.edit { c in
                 if !c.eventTags.contains(where: { $0.name == name }) {
                     c.eventTags.append(EventTag(name: name, color: TagColor.names.randomElement() ?? "gray"))
+                    // 예전에 지운 이름을 다시 만들면 지운 표시를 거둔다
+                    c.deleted.removeAll { $0 == "eventTags:\(name)" }
                 }
             }
             store.updateEvent(e.id) { if !$0.tags.contains(name) { $0.tags.append(name) } }
@@ -431,9 +433,7 @@ struct EventDetailView: View {
                  action: "삭제", isPresented: $deleting) {
             // 사진은 지우지 않고 행사만 뗀다
             store.checkpoint()
-            store.update(photos.map { library.key(for: $0) }) { $0.event = nil }
-            store.edit { $0.events.removeAll { $0.id == e.id } }
-            store.markDeleted("events", e.id)
+            store.deleteEvent(e.id)
             undoToast("일정을 삭제했어요", store)
             dismiss()
         }

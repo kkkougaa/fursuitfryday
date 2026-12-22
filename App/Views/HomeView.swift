@@ -42,7 +42,7 @@ struct Suggestion: Identifiable {
     /// 화면을 그릴 때마다 불리므로, 바뀐 게 없으면 지난 결과를 그대로 준다
     @MainActor
     static func build(library: PhotoLibrary, store: CatalogStore, meta: MetaStore) -> [Suggestion] {
-        let stamp = "\(store.catalog.updatedAt.timeIntervalSince1970)-\(library.all.count)-\(library.keys.count)-\(meta.metas.count)-\(later.count)"
+        let stamp = "\(store.revision)-\(library.all.count)-\(library.keys.count)-\(meta.metas.count)-\(later.count)"
         if memo.stamp == stamp { return memo.list }
         let list = compute(library: library, store: store, meta: meta)
         memo = (stamp, list)
@@ -1065,11 +1065,8 @@ struct EventContextMenu: ViewModifier {
                          : "이 행사로 분류된 사진 \(photoCount)장이 행사 미지정으로 돌아갑니다. 사진과 사용 이력은 지워지지 않습니다.",
                      action: "삭제", isPresented: $deleting) {
                 // 일정 상세의 삭제와 똑같이: 사진은 지우지 않고 행사만 뗀다
-                let photos = library.assets(event: event.id)
                 store.checkpoint()
-                store.update(photos.map { library.key(for: $0) }) { $0.event = nil }
-                store.edit { $0.events.removeAll { $0.id == event.id } }
-                store.markDeleted("events", event.id)
+                store.deleteEvent(event.id)
                 undoToast("행사를 삭제했어요", store)
             }
             .alert("행사 이름", isPresented: $renaming) {

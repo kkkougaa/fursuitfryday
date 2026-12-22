@@ -309,6 +309,13 @@ struct PhotosView: View {
         }
     }
 
+    /// 고른 사진의 키를 화면에 놓인 순서대로. selected 는 순서가 없는 집합이라 줄을 세울 때는 이걸 쓴다.
+    private var selectedKeysInOrder: [String] {
+        var left = selected
+        let laid = sections(shown).flatMap(\.assets).map(\.localIdentifier).filter { left.remove($0) != nil }
+        return (laid + left.sorted()).compactMap { library.byId[$0] }.map { library.key(for: $0) }
+    }
+
     private var selectedKeys: [String] { selected.compactMap { library.byId[$0] }.map { library.key(for: $0) } }
 
     // MARK: 거르기
@@ -493,7 +500,7 @@ struct PhotosView: View {
             Button("대기열 맨 앞으로", systemImage: "arrow.up.to.line") {
                 store.checkpoint()
                 let first = store.catalog.photos.values.compactMap(\.plannedAt).min() ?? Date()
-                for (i, key) in keys.enumerated() {
+                for (i, key) in selectedKeysInOrder.enumerated() {
                     store.update([key]) { $0.plannedAt = first.addingTimeInterval(Double(i - keys.count)) }
                 }
                 undoToast("\(keys.count)장을 맨 앞으로 옮겼어요", store)
@@ -504,7 +511,7 @@ struct PhotosView: View {
                 // 고른 순서가 아니라 화면 순서대로 줄을 세운다
                 store.checkpoint()
                 let now = Date.nowSec
-                for (i, key) in keys.enumerated() where store.record(key).plannedAt == nil {
+                for (i, key) in selectedKeysInOrder.enumerated() where store.record(key).plannedAt == nil {
                     store.update([key]) { $0.plannedAt = now.addingTimeInterval(Double(i)) }
                 }
                 undoToast("업로드 후보에 담았어요 · \(keys.count)장", store)

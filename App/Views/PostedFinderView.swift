@@ -159,7 +159,7 @@ struct PostedFinderView: View {
     }
 
     static func month(_ date: Date) -> String {
-        let c = Calendar.current.dateComponents([.year, .month], from: date)
+        let c = Calendar.western.dateComponents([.year, .month], from: date)
         return "\(c.year ?? 0)년 \(c.month ?? 0)월"
     }
 }

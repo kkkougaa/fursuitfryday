@@ -241,7 +241,8 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             flat.append(a)
         }
         // 바뀐 게 없으면 화면을 다시 그리지 않는다
-        if flat.map(\.localIdentifier) != all.map(\.localIdentifier) {
+        // (사진 앱에서 찍은 날짜를 고친 것도 바뀐 것이다)
+        if flat.map(\.localIdentifier) != all.map(\.localIdentifier) || flat.map(\.creationDate) != all.map(\.creationDate) {
             byId = seen
             all = flat
         }
@@ -342,7 +343,8 @@ final class PhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     // MARK: 기록 키
 
     /// 기기를 바꿔도 같은 사진을 가리키도록 클라우드 ID 를 쓴다. 아직 못 받았으면 로컬 ID 로 임시 키.
-    func key(for asset: PHAsset) -> String { keys[asset.localIdentifier] ?? "local:" + asset.localIdentifier }
+    func key(for asset: PHAsset) -> String { key(localId: asset.localIdentifier) }
+    func key(localId: String) -> String { keys[localId] ?? "local:" + localId }
 
     private func resolveKeys() {
         let missing = all.map(\.localIdentifier).filter { keys[$0] == nil }

@@ -190,7 +190,29 @@ struct Catalog: Codable, Equatable {
         out.imported = (newer.imported ?? [:]).merging(older.imported ?? [:]) { mine, _ in mine }
         out.linkShooters = (newer.linkShooters ?? [:]).merging(older.linkShooters ?? [:]) { mine, _ in mine }
         out.recaps = (newer.recaps ?? [:]).merging(older.recaps ?? [:]) { mine, _ in mine }
+        out.dropGone()
         return out
+    }
+
+    /// 지운 행사·사진사·퍼슈트를 아직 가리키는 사진에서 그 지정을 뗀다.
+    /// 그대로 두면 "미지정"도 아니고 어느 행사에도 안 속해서, 행사별로 묶는 사진 탭에서 사진이 통째로 안 보인다.
+    /// 뗀 것이 있으면 true.
+    @discardableResult
+    mutating func dropGone() -> Bool {
+        let gone = Set(deleted)
+        guard !gone.isEmpty else { return false }
+        var changed = false
+        for (key, r) in photos {
+            var now = r
+            if let id = r.event, gone.contains("events:\(id)") { now.event = nil }
+            if let id = r.shooter, gone.contains("shooters:\(id)") { now.shooter = nil }
+            now.people.removeAll { gone.contains("people:\($0)") }
+            if now != r {
+                photos[key] = now
+                changed = true
+            }
+        }
+        return changed
     }
 
     static func encode(_ c: Catalog) throws -> Data {
@@ -220,13 +242,17 @@ func normX(_ raw: String) -> String? {
 
 /// 링크의 도메인으로 채널을 알아본다
 func channelOf(_ url: String) -> String {
-    let u = url.lowercased()
-    if u.contains("instagram.com") { return "instagram" }
-    if u.contains("threads.net") || u.contains("threads.com") { return "threads" }
-    if u.contains("x.com") || u.contains("twitter.com") { return "x" }
-    if u.contains("blog.naver") || u.contains("tistory") || u.contains("brunch.co") || u.contains("velog.io") { return "blog" }
-    if u.contains("linkedin.com") { return "linkedin" }
-    if u.contains("bsky.app") { return "bsky" }
+    var u = url.lowercased()
+    if let r = u.range(of: "://") { u = String(u[r.upperBound...]) }
+    let host = String(u.prefix { !"/?#:".contains($0) })
+    // 주소 전체에서 글자를 찾으면 dropbox.com 이 x.com 으로 잡힌다 — 도메인끼리 견준다
+    func on(_ domains: String...) -> Bool { domains.contains { host == $0 || host.hasSuffix("." + $0) } }
+    if on("instagram.com") { return "instagram" }
+    if on("threads.net", "threads.com") { return "threads" }
+    if on("x.com", "twitter.com", "fxtwitter.com", "vxtwitter.com", "fixupx.com") { return "x" }
+    if on("blog.naver.com", "tistory.com", "brunch.co.kr", "velog.io") { return "blog" }
+    if on("linkedin.com") { return "linkedin" }
+    if on("bsky.app") { return "bsky" }
     return "etc"
 }
 
@@ -251,7 +277,11 @@ func hashtagify(_ text: String) -> String {
 
 @MainActor
 final class CatalogStore: ObservableObject {
-    @Published private(set) var catalog = Catalog()
+    @Published private(set) var catalog = Catalog() {
+        didSet { revision &+= 1 }
+    }
+    /// 기록이 바뀔 때마다 오르는 번호. updatedAt 은 초 단위라 1초 안에 두 번 바뀐 것을 못 가린다.
+    private(set) var revision = 0
     /// 마지막으로 내보낸 뒤에 바뀐 것이 있다
     @Published private(set) var dirty = UserDefaults.standard.bool(forKey: "fff.dirty")
     /// 읽기에 실패한 파일이 있었다 — 덮어쓰기 전에 옆에 보관해 둔다
@@ -278,6 +308,7 @@ final class CatalogStore: ObservableObject {
                 // 예전 기록 파일은 사진이 안에 들어 있다 — 읽은 그대로 두고, 이번에 폴더로 옮긴다
                 inline = !CatalogImages.collect(catalog).isEmpty
                 CatalogImages.fill(&catalog, from: written)
+                catalog.dropGone()
             } catch {
                 // 깨진 파일을 빈 기록으로 조용히 덮어쓰면 복구할 길이 없어진다
                 let keep = dir.appendingPathComponent("catalog-broken-\(Int(Date().timeIntervalSince1970)).json")
@@ -371,6 +402,13 @@ final class CatalogStore: ObservableObject {
         if !catalog.deleted.contains(mark) { catalog.deleted.append(mark) }
     }
 
+    /// 행사를 지운다. 사진은 지우지 않고 행사만 뗀다 — 지금 앨범에 없는 사진의 기록까지.
+    func deleteEvent(_ id: String) {
+        update(catalog.photos.filter { $0.value.event == id }.map(\.key)) { $0.event = nil }
+        edit { $0.events.removeAll { $0.id == id } }
+        markDeleted("events", id)
+    }
+
     // MARK: 찾기
 
     func event(_ id: String?) -> EventRecord? { id.flatMap { id in catalog.events.first { $0.id == id } } }
@@ -445,24 +483,34 @@ final class CatalogStore: ObservableObject {
 
     /// 사진의 키가 바뀌었을 때(로컬 ID → 클라우드 ID) 기록을 따라 옮긴다
     func rekey(_ pairs: [(from: String, to: String)]) {
+        // 되돌리기용으로 찍어 둔 기록도 같이 옮긴다 — 안 그러면 되돌렸을 때 옛 키로 돌아가 기록이 사라져 보인다
+        for i in undoStack.indices { Self.rekey(&undoStack[i], pairs) }
+        var next = catalog
+        guard Self.rekey(&next, pairs) else { return }
+        catalog = next
+        touch()
+    }
+
+    @discardableResult
+    private static func rekey(_ c: inout Catalog, _ pairs: [(from: String, to: String)]) -> Bool {
         var changed = false
         for (from, to) in pairs {
-            guard let old = catalog.photos[from] else { continue }
-            if let existing = catalog.photos[to], existing.updatedAt >= old.updatedAt {
-                catalog.photos[from] = nil
+            guard let old = c.photos[from] else { continue }
+            if let existing = c.photos[to], existing.updatedAt >= old.updatedAt {
+                c.photos[from] = nil
             } else {
-                catalog.photos[to] = old
-                catalog.photos[from] = nil
+                c.photos[to] = old
+                c.photos[from] = nil
             }
             changed = true
         }
         // 링크에서 받은 사진 기억도 같은 키로 옮긴다
-        if var imported = catalog.imported {
+        if var imported = c.imported {
             let moves = Dictionary(pairs.map { ($0.from, $0.to) }, uniquingKeysWith: { a, _ in a })
             for (k, v) in imported { if let to = moves[v] { imported[k] = to; changed = true } }
-            catalog.imported = imported
+            c.imported = imported
         }
-        if changed { touch() }
+        return changed
     }
 
     /// 내보내 둔 기록 파일을 지금 기록과 합친다

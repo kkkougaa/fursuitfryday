@@ -611,6 +611,8 @@ struct TagEditSheet: View {
         let old = tag.name
         let isCare = care
         store.edit { c in
+            // 예전에 지운 이름으로 바꾸면 지운 표시를 거둔다 — 안 그러면 기록을 합칠 때 사라진다
+            if let new { c.deleted.removeAll { $0 == "\(isCare ? "careTags" : "eventTags"):\(new.name)" } }
             func replace(_ names: inout [String]) {
                 if let new {
                     names = names.map { $0 == old ? new.name : $0 }
